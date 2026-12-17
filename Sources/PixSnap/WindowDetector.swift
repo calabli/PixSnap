@@ -23,13 +23,16 @@ enum WindowDetector {
         }
     }
 
-    /// Just the frames, front-most first.
-    static func visibleWindowFrames(primaryScreenHeight: CGFloat) -> [CGRect] {
-        visibleWindows(primaryScreenHeight: primaryScreenHeight).map(\.frame)
-    }
-
     /// The front-most window under `point` (global AppKit coordinates), if any.
     static func window(at point: CGPoint) -> (id: CGWindowID, frame: CGRect)? {
         visibleWindows(primaryScreenHeight: NSScreen.screens.first?.frame.maxY ?? 0).first { $0.frame.contains(point) }
+    }
+}
+
+extension NSScreen {
+    /// The display the mouse is on (falling back to the main one).
+    static var underMouse: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return screens.first { ScreenGeometry.screen($0.frame, containsMouse: mouse) } ?? main
     }
 }

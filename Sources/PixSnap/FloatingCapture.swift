@@ -104,6 +104,7 @@ final class FloatingCaptureWindow: NSPanel {
             setSelectsText(!selectsText)
         }
         bar.onSave = { [weak self] in self?.saveImage() }
+        bar.onAirDrop = { [weak self] in self?.airDrop() }
         bar.onClose = { [weak self] in self?.close() }
         bar.onDelete = { [weak self] in self?.deleteForGood() }
         bar.onDeleteAsking = { [weak self] in self?.deleteFromMenu() }
@@ -319,6 +320,7 @@ final class FloatingCaptureWindow: NSPanel {
             ("美化", #selector(beautifyFromMenu)),
             ("翻译", #selector(translateFromMenu)),
             ("保存", #selector(saveFromMenu)),
+            ("隔空投送", #selector(airDropFromMenu)),
         ]
         if historyID != nil { items.insert((isFavorite ? "取消收藏" : "收藏", #selector(favoriteFromMenu)), at: 1) }
         for (title, action) in items {
@@ -341,6 +343,7 @@ final class FloatingCaptureWindow: NSPanel {
     @objc private func editFromMenu() { edit() }
     @objc private func copyFromMenu() { copyImage() }
     @objc private func saveFromMenu() { saveImage() }
+    @objc private func airDropFromMenu() { airDrop() }
     @objc private func closeFromMenu() { close() }
 
     override var canBecomeKey: Bool { true }
@@ -449,6 +452,8 @@ final class FloatingCaptureWindow: NSPanel {
     func translateNow() { translate() }
 
     /// Opens 美化 without a click (`--pin … --beautify`).
+    func airDropNow() { airDrop() }
+
     func beautifyNow() { beautify() }
 
     /// Bursts without a click (`--pin … --bigbang`).
@@ -504,6 +509,11 @@ final class FloatingCaptureWindow: NSPanel {
         guard let result = renderedCapture() else { return }
         ImageExporter.copyToPasteboard(result)
         feedback.show("已复制")
+    }
+
+    private func airDrop() {
+        guard let result = renderedCapture() else { return }
+        if !ImageExporter.airDrop(result) { feedback.show("隔空投送不可用：请打开 Wi-Fi 和蓝牙") }
     }
 
     private func saveImage() {
@@ -572,6 +582,7 @@ private final class ActionBar: NSVisualEffectView {
     var onBeautify: (() -> Void)?
     var onTranslate: (() -> Void)?
     var onSave: (() -> Void)?
+    var onAirDrop: (() -> Void)?
     var onClose: (() -> Void)?
     /// The delete button was clicked twice: delete for good.
     var onDelete: (() -> Void)?
@@ -630,6 +641,7 @@ private final class ActionBar: NSVisualEffectView {
             button("美化", symbol: "wand.and.stars", tip: "智能美化：识别截图内容（代码、文档、照片、界面…），配上合适的背景、圆角和阴影", action: #selector(beautify)),
             button("保存", symbol: "square.and.arrow.down", tip: "保存为 PNG，选择保存位置", action: #selector(save)),
             dragHandle(),
+            button("隔空投送", symbol: "dot.radiowaves.up.forward", tip: "隔空投送：不用保存，直接发到附近的 iPhone、iPad 或 Mac", action: #selector(airDrop)),
             moreButton,
             button("关闭", symbol: "xmark", tip: "关闭（Esc）", action: #selector(closeCapture)),
             divider(),
@@ -759,6 +771,7 @@ private final class ActionBar: NSVisualEffectView {
     @objc private func beautify() { onBeautify?() }
     @objc private func translate() { onTranslate?() }
     @objc private func save() { onSave?() }
+    @objc private func airDrop() { onAirDrop?() }
     @objc private func closeCapture() { onClose?() }
     @objc private func deleteAsking() { onDeleteAsking?() }
 
@@ -780,6 +793,8 @@ private final class ActionBar: NSVisualEffectView {
         }
         add("复制", "doc.on.doc", #selector(copyImage), key: "c", modifiers: .command)
         add("保存…", "square.and.arrow.down", #selector(save), key: "s", modifiers: .command)
+        add("隔空投送…", "dot.radiowaves.up.forward", #selector(airDrop))
+        if let icon = ImageExporter.airDropImage { menu.items.last?.image = icon }
         add("撤销", "arrow.uturn.backward", #selector(undo), key: "z", modifiers: .command, enabled: undoButton.isEnabled)
         menu.addItem(.separator())
         add("放大", "plus.magnifyingglass", #selector(zoomIn), key: "+", modifiers: .command)

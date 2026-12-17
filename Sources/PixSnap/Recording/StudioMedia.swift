@@ -116,7 +116,7 @@ enum StudioMedia {
         ])
         pictureIn.expectsMediaDataInRealTime = false
         writer.add(pictureIn)
-        var pumps = [AudioMerger.Pump(input: pictureIn) {
+        var pumps = [SamplePump(input: pictureIn) {
             let sample = pictureOut.copyNextSampleBuffer()
             if let sample { progress(min(1, CMSampleBufferGetPresentationTimeStamp(sample).seconds / max(duration, 0.01))) }
             return sample
@@ -134,7 +134,7 @@ enum StudioMedia {
                 AVEncoderBitRateKey: Int(ExportPreset.audioBitRate),
             ])
             writer.add(soundIn)
-            pumps.append(AudioMerger.Pump(input: soundIn, output: soundOut))
+            pumps.append(SamplePump(input: soundIn, output: soundOut))
         }
 
         guard reader.startReading(), writer.startWriting() else { throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown) }
@@ -146,6 +146,38 @@ enum StudioMedia {
         guard reader.status == .completed, writer.status == .completed else {
             try? FileManager.default.removeItem(at: url)
             throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown)
+        }
+    }
+}
+
+/// Copies one track's samples into a writer input as fast as the writer takes them.
+final class SamplePump: @unchecked Sendable {
+    let input: AVAssetWriterInput
+    let next: () -> CMSampleBuffer?
+    private let queue = DispatchQueue(label: "com.pixsnap.PixSnap.export")
+
+    init(input: AVAssetWriterInput, output: AVAssetReaderOutput) {
+        self.input = input
+        next = { output.copyNextSampleBuffer() }
+    }
+
+    init(input: AVAssetWriterInput, next: @escaping () -> CMSampleBuffer?) {
+        self.input = input
+        self.next = next
+    }
+
+    func run() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            input.requestMediaDataWhenReady(on: queue) { [self] in
+                while input.isReadyForMoreMediaData {
+                    guard let sample = next() else {
+                        input.markAsFinished()
+                        done.resume()
+                        return
+                    }
+                    input.append(sample)
+                }
+            }
         }
     }
 }

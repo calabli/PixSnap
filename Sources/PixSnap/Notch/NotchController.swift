@@ -72,7 +72,7 @@ final class NotchController {
             if ropes > 0 { screenWindow.pageNow(by: ropes) }
         } else {
             // The handles are turned off: open a temporary one on this screen.
-            guard let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main else { return }
+            guard let screen = NSScreen.underMouse else { return }
             let window = NotchWindow(handle: NotchGeometry.standInRect(screenFrame: screen.frame, height: 1),
                                      screenFrame: screen.frame, menuBarHeight: Self.menuBarHeight(on: screen))
             window.loadDays = { Self.days(matching: $0) }

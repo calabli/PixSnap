@@ -11,7 +11,6 @@ final class BasketView: NSView {
     /// Where falling photos aim, in this view's coordinates: just inside the rim.
     var mouth: CGPoint { CGPoint(x: bounds.midX, y: Self.rimY + 4) }
 
-    private static let bodyHeight: CGFloat = 68
     private static let rimY: CGFloat = 64
     private static let wicker = NSColor(srgbRed: 0.80, green: 0.62, blue: 0.38, alpha: 1)
     private static let darkWicker = NSColor(srgbRed: 0.55, green: 0.38, blue: 0.20, alpha: 1)

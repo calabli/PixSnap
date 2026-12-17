@@ -79,6 +79,27 @@ enum ImageExporter {
         try write(capture, into: dragFolder.appendingPathComponent(UUID().uuidString, isDirectory: true))
     }
 
+    /// 隔空投送: hands the capture to the system's AirDrop picker as a PNG, without saving it anywhere
+    /// the person keeps files — it's written next to dragged files and cleaned up the same way.
+    /// Returns false when AirDrop can't be used right now (Wi-Fi or Bluetooth off, say).
+    @discardableResult
+    static func airDrop(_ capture: Capture) -> Bool {
+        guard let service = NSSharingService(named: .sendViaAirDrop),
+              let file = try? temporaryFile(for: capture),
+              service.canPerform(withItems: [file]) else { return false }
+        // PixSnap has no Dock icon; without this the picker can open behind the app in front.
+        NSApp.activate()
+        service.perform(withItems: [file])
+        return true
+    }
+
+    /// AirDrop's own icon, for menus.
+    static var airDropImage: NSImage? {
+        guard let image = NSSharingService(named: .sendViaAirDrop)?.image.copy() as? NSImage else { return nil }
+        image.size = CGSize(width: 16, height: 16)
+        return image
+    }
+
     /// Removes dragged files from earlier days.
     static func removeOldTemporaryFiles() {
         let manager = FileManager.default

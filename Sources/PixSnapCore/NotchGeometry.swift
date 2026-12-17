@@ -43,30 +43,6 @@ public enum NotchGeometry {
         CGRect(x: collapsed.minX - extraWidth / 2, y: collapsed.minY - extraHeight,
                width: collapsed.width + extraWidth, height: collapsed.height + extraHeight)
     }
-
-    /// The open panel: `size`, centered under the handle, kept on screen with `margin` at the sides,
-    /// and hanging from the top of the screen.
-    public static func openRect(size: CGSize, under collapsed: CGRect, screenFrame: CGRect, margin: CGFloat = 24) -> CGRect {
-        let width = min(size.width, screenFrame.width - margin * 2)
-        let x = min(max(collapsed.midX - width / 2, screenFrame.minX + margin), screenFrame.maxX - margin - width)
-        return CGRect(x: x.rounded(), y: screenFrame.maxY - size.height, width: width, height: size.height)
-    }
-
-    /// Between `collapsed` (progress 0) and `open` (progress 1), always hanging from the same top edge.
-    public static func frame(from collapsed: CGRect, to open: CGRect, progress: CGFloat) -> CGRect {
-        let p = max(0, min(1, progress))
-        let width = collapsed.width + (open.width - collapsed.width) * p
-        let height = collapsed.height + (open.height - collapsed.height) * p
-        let midX = collapsed.midX + (open.midX - collapsed.midX) * p
-        return CGRect(x: midX - width / 2, y: collapsed.maxY - height, width: width, height: height)
-    }
-
-    /// How open the panel is after dragging `distance` points; it follows the mouse one to one.
-    public static func progress(forDrag distance: CGFloat, collapsed: CGRect, open: CGRect) -> CGFloat {
-        let range = open.height - collapsed.height
-        guard range > 0 else { return 1 }
-        return max(0, min(1, distance / range))
-    }
 }
 
 /// How big the pull-down handle is.

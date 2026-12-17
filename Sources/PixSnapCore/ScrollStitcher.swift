@@ -92,7 +92,8 @@ public final class ScrollStitcher {
             let from = (start - offset - new) * bytesPerRow
             pieces.insert(Array(bytes[from ..< from + new * bytesPerRow]), at: 0)
             bodyHashes.insert(contentsOf: frame.hashes[(start - offset - new) ..< (start - offset)], at: 0)
-            place = 0
+            // The view's first row is `new` rows further down now; above the top when cut short.
+            place = offset + new
             return .addedAbove(rows: new)
         }
         let below = offset + count - bodyHashes.count

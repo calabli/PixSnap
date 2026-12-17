@@ -26,33 +26,6 @@ final class NotchGeometryTests: XCTestCase {
         XCTAssertEqual(hover.size, CGSize(width: 240, height: 58))
     }
 
-    func testOpenPanelStaysOnScreen() {
-        let notch = CGRect(x: 800, y: 1131, width: 200, height: 38)
-        let open = NotchGeometry.openRect(size: CGSize(width: 960, height: 400), under: notch, screenFrame: screen)
-        XCTAssertEqual(open, CGRect(x: 420, y: 769, width: 960, height: 400))
-
-        // A handle near the right edge pushes the panel back inside the margin.
-        let nearEdge = CGRect(x: 1700, y: 1161, width: 80, height: 8)
-        let pushed = NotchGeometry.openRect(size: CGSize(width: 960, height: 400), under: nearEdge, screenFrame: screen)
-        XCTAssertEqual(pushed.maxX, 1776)
-        // Wider than the screen: shrinks to fit.
-        XCTAssertEqual(NotchGeometry.openRect(size: CGSize(width: 3000, height: 400), under: notch, screenFrame: screen).width, 1752)
-    }
-
-    func testPullingInterpolatesFromTheSameTopEdge() {
-        let notch = CGRect(x: 800, y: 1131, width: 200, height: 38)
-        let open = CGRect(x: 420, y: 769, width: 960, height: 400)
-        XCTAssertEqual(NotchGeometry.frame(from: notch, to: open, progress: 0), notch)
-        XCTAssertEqual(NotchGeometry.frame(from: notch, to: open, progress: 1), open)
-        let half = NotchGeometry.frame(from: notch, to: open, progress: 0.5)
-        XCTAssertEqual(half.maxY, 1169)
-        XCTAssertEqual(half.size, CGSize(width: 580, height: 219))
-
-        XCTAssertEqual(NotchGeometry.progress(forDrag: 181, collapsed: notch, open: open), 0.5, accuracy: 0.001)
-        XCTAssertEqual(NotchGeometry.progress(forDrag: -20, collapsed: notch, open: open), 0)
-        XCTAssertEqual(NotchGeometry.progress(forDrag: 900, collapsed: notch, open: open), 1)
-    }
-
     func testHandleSizeKeepsNotchHeightAndCenter() {
         let notch = CGRect(x: 800, y: 1131, width: 200, height: 38)
         XCTAssertEqual(NotchGeometry.handleRect(notch, size: .medium, isNotch: true), notch)

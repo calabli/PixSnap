@@ -82,15 +82,21 @@ public final class HistoryDatabase {
     private func migrate() throws {
         var version = 0
         try step("PRAGMA user_version", []) { version = Int(sqlite3_column_int64($0, 0)) }
+        // Each step and its version bump commit together, so a step interrupted halfway is redone
+        // rather than leaving a column added but the version unchanged (which would fail every launch).
         if version < 1 {
             // 1: the laundry basket.
-            try execute("ALTER TABLE captures ADD COLUMN trashed_at REAL")
-            try execute("PRAGMA user_version = 1")
+            try transaction {
+                try execute("ALTER TABLE captures ADD COLUMN trashed_at REAL")
+                try execute("PRAGMA user_version = 1")
+            }
         }
         if version < 2 {
             // 2: screen recordings.
-            try execute("ALTER TABLE captures ADD COLUMN recording_duration REAL")
-            try execute("PRAGMA user_version = 2")
+            try transaction {
+                try execute("ALTER TABLE captures ADD COLUMN recording_duration REAL")
+                try execute("PRAGMA user_version = 2")
+            }
         }
     }
 

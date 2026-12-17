@@ -84,17 +84,16 @@ final class CaptureCoordinator {
     /// Floats a capture from history in the middle of the screen under the cursor; a recording
     /// opens in its player.
     func pinHistoryEntry(_ entry: HistoryEntry) {
-        let mouse = NSEvent.mouseLocation
         if let duration = entry.recordingDuration {
             guard let video = HistoryLibrary.shared.videoURL(for: entry),
-                  let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main else { return }
+                  let screen = NSScreen.underMouse else { return }
             let size = CGSize(width: CGFloat(entry.pixelWidth) / entry.scale, height: CGFloat(entry.pixelHeight) / entry.scale)
             showRecording(video, duration: duration, pixelSize: CGSize(width: entry.pixelWidth, height: entry.pixelHeight),
                           near: ScreenGeometry.centered(size, in: screen.visibleFrame), on: screen, historyID: entry.id)
             return
         }
         guard let capture = HistoryLibrary.shared.loadCapture(entry),
-              let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main
+              let screen = NSScreen.underMouse
         else { return }
         pin(capture, at: ScreenGeometry.centered(capture.pointSize, in: screen.visibleFrame), on: screen, historyID: entry.id)
     }
@@ -102,9 +101,8 @@ final class CaptureCoordinator {
     /// 截图翻译 on a capture from history (the clothesline, its preview, the film strip): the
     /// original stays in history, and a kept translation goes in as a new capture.
     func translateHistoryEntry(_ entry: HistoryEntry) {
-        let mouse = NSEvent.mouseLocation
         guard !entry.isRecording, let capture = HistoryLibrary.shared.loadCapture(entry),
-              let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main
+              let screen = NSScreen.underMouse
         else { return }
         let frame = ScreenGeometry.centered(capture.pointSize, in: screen.visibleFrame)
         TranslateWindow.show(capture, near: frame, on: screen) { [weak self] finished in
@@ -119,9 +117,8 @@ final class CaptureCoordinator {
 
     /// Floats an image file in the middle of the screen under the cursor, optionally pinned (no bar).
     func pinImage(at url: URL, pinned: Bool = false) {
-        let mouse = NSEvent.mouseLocation
         guard let capture = Self.loadCapture(at: url),
-              let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main
+              let screen = NSScreen.underMouse
         else { return }
         pin(capture, at: ScreenGeometry.centered(capture.pointSize, in: screen.visibleFrame), on: screen)
         if pinned { floatingCaptures.last?.setPinned(true) }
@@ -130,6 +127,7 @@ final class CaptureCoordinator {
         if CommandLine.arguments.contains("--bigbang") { floatingCaptures.last?.bigBangNow() }
         if CommandLine.arguments.contains("--beautify") { floatingCaptures.last?.beautifyNow() }
         if CommandLine.arguments.contains("--translate") { floatingCaptures.last?.translateNow() }
+        if CommandLine.arguments.contains("--airdrop") { floatingCaptures.last?.airDropNow() }
     }
 
     /// Development: what 美化 makes of an image file — its guess printed, every style written to
@@ -193,8 +191,7 @@ final class CaptureCoordinator {
     /// The whole screen under the cursor, at once.
     func startFullScreenCapture() {
         guard !isCapturing, PermissionGuide.ensureScreenCapture() else { return }
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main else { return }
+        guard let screen = NSScreen.underMouse else { return }
         let sourceApp = NSWorkspace.shared.frontmostApplication
         Task {
             do {

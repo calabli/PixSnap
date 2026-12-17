@@ -19,8 +19,7 @@ final class FilmStripWindow: NSPanel, NSCollectionViewDataSource, NSCollectionVi
             shown.dismiss()
             return
         }
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { ScreenGeometry.screen($0.frame, containsMouse: mouse) }) ?? NSScreen.main else { return }
+        guard let screen = NSScreen.underMouse else { return }
         let window = FilmStripWindow(screen: screen)
         window.onPick = onPick
         window.onTranslate = onTranslate

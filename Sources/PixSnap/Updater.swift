@@ -155,6 +155,11 @@ final class Updater {
         .appendingPathComponent("com.pixsnap.PixSnap/Updates", isDirectory: true)
 
     private func install(_ info: UpdateInfo, in window: UpdateWindow) {
+        // Only ever hand an installer package to the system, whatever the feed says.
+        guard info.url.pathExtension.lowercased() == "pkg" else {
+            window.setFailed("更新信息里的安装包地址不对，没有下载。")
+            return
+        }
         window.setDownloading(0)
         Task {
             do {

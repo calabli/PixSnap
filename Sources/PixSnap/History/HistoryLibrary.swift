@@ -73,7 +73,12 @@ final class HistoryLibrary {
             let written = await Task.detached(priority: .utility) {
                 HistoryFiles.write(image.image, id: entry.id, originals: originals, thumbnails: thumbnails)
             }.value
-            guard written else { return }
+            guard written else {
+                // Nothing was kept: forget a favorite or deletion asked for meanwhile.
+                pendingFavorites[entry.id] = nil
+                pendingDeletions.remove(entry.id)
+                return
+            }
             if pendingDeletions.remove(entry.id) != nil {
                 HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
                 return
@@ -169,8 +174,14 @@ final class HistoryLibrary {
         isRecognizingBacklog = true
         Task {
             defer { isRecognizingBacklog = false }
+            // Each capture is tried once per pass: if storing its text fails, it would otherwise come
+            // back in every batch and the loop would never end.
+            var tried: Set<UUID> = []
             while settings.recognizesText, let ids = try? database.idsAwaitingRecognition(limit: 10), !ids.isEmpty {
-                for id in ids {
+                let fresh = ids.filter { !tried.contains($0) }
+                guard !fresh.isEmpty else { break }
+                tried.formUnion(fresh)
+                for id in fresh {
                     guard settings.recognizesText, let entry = try? database.entry(id: id) else { continue }
                     // A recording is searched by its poster; a capture whose files are gone gets "".
                     let image = entry.isRecording ? thumbnail(for: entry)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
