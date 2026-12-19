@@ -42,11 +42,12 @@ enum StudioMedia {
         return composition
     }
 
-    /// The finish over `asset` (already edited), its frames `outputScale` of the finished size.
+    /// The finish `state` has, over `asset` (already edited), its frames `outputSize` if that's not
+    /// the finished size. `plan` is the state's `editedPlan`.
     @MainActor
-    static func composition(for asset: AVAsset, style: RecordingFinisher.Style, plan: ZoomPlan, scale: CGFloat, videoSize: CGSize,
-                            timeline: RecordingTimeline?, mosaics: [MosaicRegion] = [], outputSize: CGSize? = nil) async throws -> AVVideoComposition {
-        let full = RecordingFinisher.outputSize(video: videoSize, scale: scale, style: style)
+    static func composition(for asset: AVAsset, state: StudioState, plan: ZoomPlan, outputSize: CGSize? = nil) async throws -> AVVideoComposition {
+        let style = state.style, scale = state.pixelsPerPoint, timeline = state.editedTimeline, mosaics = state.editedMosaics
+        let full = state.outputSize
         let size = outputSize ?? full
         let shrink = size.width / max(full.width, 1)
         let composition = try await AVMutableVideoComposition.videoComposition(with: asset) { request in

@@ -125,7 +125,7 @@ final class HistoryLibrary {
             try FileManager.default.moveItem(at: video, to: stored)
             // Its clicks and keys go along, for zooming and the guide.
             try? FileManager.default.moveItem(at: TimelineRecorder.url(forVideo: video), to: TimelineRecorder.url(forVideo: stored))
-            try? FileManager.default.moveItem(at: StudioWindow.projectURL(forVideo: video), to: StudioWindow.projectURL(forVideo: stored))
+            try? FileManager.default.moveItem(at: StudioProject.url(forVideo: video), to: StudioProject.url(forVideo: stored))
         } catch {
             NSLog("PixSnap could not keep a recording in history: \(error)")
             return nil

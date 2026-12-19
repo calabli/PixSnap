@@ -47,6 +47,11 @@ public struct StudioProject: Codable, Equatable, Sendable {
         self.mosaics = mosaics
     }
 
+    /// Where it's kept: `<video>.studio.json`, beside the recording.
+    public static func url(forVideo video: URL) -> URL {
+        video.deletingPathExtension().appendingPathExtension("studio.json")
+    }
+
     public var isEmpty: Bool { changes.isEmpty && disabledClicks.isEmpty && mosaics.isEmpty }
 
     /// After the recording itself was trimmed to `start`…`end`: times counted from the new start,

@@ -149,7 +149,7 @@ final class RecordingSetupPanel: NSPanel {
 
     private func showSettings() {
         let settings = AppSettings.shared
-        let style = StudioWindow.savedStyle()
+        let style = StudioPreferences.style()
         mode.selectedSegment = settings.recordsTutorial ? 1 : 0
         zoomBox.state = style.zooms ? .on : .off
         pointerBox.state = style.pointerHalo || style.clickEffects ? .on : .off
@@ -230,12 +230,12 @@ final class RecordingSetupPanel: NSPanel {
         settings.showsCameraBubble = cameraBox.state == .on
         settings.recordsSystemAudio = systemAudioBox.state == .on
         if microphoneBox.isEnabled { settings.recordsMicrophone = microphoneBox.state == .on }
-        var style = StudioWindow.savedStyle()
+        var style = StudioPreferences.style()
         style.zooms = zoomBox.state == .on
         style.pointerHalo = pointerBox.state == .on
         style.clickEffects = pointerBox.state == .on
         style.showsKeys = keysBox.state == .on
-        StudioWindow.save(style)
+        StudioPreferences.save(style)
         updateDependents()
     }
 

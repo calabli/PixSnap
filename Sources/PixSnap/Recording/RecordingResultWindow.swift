@@ -213,7 +213,7 @@ final class RecordingResultWindow: NSPanel {
     /// The clicks and keys cut to match: times counted from the new start.
     private static func trimTimeline(besideVideo video: URL, to range: CMTimeRange) {
         // 精修's cuts and mosaics too.
-        let projectURL = StudioWindow.projectURL(forVideo: video)
+        let projectURL = StudioProject.url(forVideo: video)
         if let project = JSONFile.read(StudioProject.self, from: projectURL) {
             JSONFile.write(project.trimmed(from: range.start.seconds, to: range.end.seconds), to: projectURL)
         }
