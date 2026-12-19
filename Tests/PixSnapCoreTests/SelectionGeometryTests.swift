@@ -83,5 +83,12 @@ final class SelectionGeometryTests: XCTestCase {
         XCTAssertEqual(SelectionGeometry.moved(rect, by: CGSize(width: 2000, height: 2000), within: bounds),
                        CGRect(x: 800, y: 700, width: 200, height: 100))
     }
-}
 
+    func testPixelRectGoesBackToWhereItWasOnTheScreen() {
+        // A Retina display left of and above the primary one.
+        let screen = CGRect(x: -800, y: 300, width: 800, height: 600)
+        let selected = CGRect(x: 100, y: 50, width: 200, height: 120)
+        let pixels = SelectionGeometry.pixelRect(forViewRect: selected, viewSize: screen.size, imageSize: CGSize(width: 1600, height: 1200))
+        XCTAssertEqual(SelectionGeometry.screenRect(forPixelRect: pixels, scale: 2, on: screen), CGRect(x: -700, y: 350, width: 200, height: 120))
+    }
+}

@@ -23,6 +23,20 @@ struct Capture {
     }
 }
 
+extension Capture {
+    /// An image file, using its DPI to recover the Retina scale.
+    init?(contentsOf url: URL) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            NSLog("PixSnap could not open \(url.path)")
+            return nil
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let dpi = (properties?[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 72
+        self.init(image: image, scale: max(1, dpi / 72))
+    }
+}
+
 /// Captures every display with ScreenCaptureKit. Fetching the list of displays takes ~25 ms, so it's
 /// cached: fetched at launch, refreshed in the background after each capture and when displays change.
 @MainActor

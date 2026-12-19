@@ -98,6 +98,12 @@ public enum SelectionGeometry {
         let result = flipped.integral.intersection(CGRect(origin: .zero, size: imageSize))
         return result.isNull ? .zero : result
     }
+
+    /// Where a pixel rect of a captured screen is, in global AppKit coordinates: `screen` is that
+    /// screen's frame, `scale` its pixels per point.
+    public static func screenRect(forPixelRect rect: CGRect, scale: CGFloat, on screen: CGRect) -> CGRect {
+        CGRect(x: screen.minX + rect.minX / scale, y: screen.maxY - rect.maxY / scale, width: rect.width / scale, height: rect.height / scale)
+    }
 }
 
 /// A grab point on the selection's edge, for resizing it.

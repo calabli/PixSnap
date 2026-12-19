@@ -27,6 +27,11 @@ enum WindowDetector {
     static func window(at point: CGPoint) -> (id: CGWindowID, frame: CGRect)? {
         visibleWindows(primaryScreenHeight: NSScreen.screens.first?.frame.maxY ?? 0).first { $0.frame.contains(point) }
     }
+
+    static func ownerPID(of window: CGWindowID) -> pid_t? {
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]]
+        return info?.first?[kCGWindowOwnerPID as String] as? pid_t
+    }
 }
 
 extension NSScreen {
@@ -34,5 +39,10 @@ extension NSScreen {
     static var underMouse: NSScreen? {
         let mouse = NSEvent.mouseLocation
         return screens.first { ScreenGeometry.screen($0.frame, containsMouse: mouse) } ?? main
+    }
+
+    /// The first display showing any of `region` (global AppKit coordinates).
+    static func showing(_ region: CGRect) -> NSScreen? {
+        screens.first { $0.frame.intersects(region) }
     }
 }

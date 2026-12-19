@@ -17,7 +17,7 @@ final class CaptureBenchmark {
     }
 
     func start() {
-        coordinator.onOverlayDrawn = { [weak self] timing in self?.record(timing) }
+        coordinator.selection.onOverlayDrawn = { [weak self] timing in self?.record(timing) }
         // Give the app a moment to settle after launch.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.runNext() }
     }
@@ -33,7 +33,7 @@ final class CaptureBenchmark {
     private func record(_ timing: CaptureTiming) {
         results.append(timing)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.coordinator.cancelSelection()
+            self?.coordinator.selection.cancel()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.runNext() }
         }
     }

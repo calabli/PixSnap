@@ -41,7 +41,7 @@
 | `PixSnapCore` | 与平台无关的逻辑和数据模型 | 不依赖 AppKit，只用 Foundation（个别文件条件引入 CoreGraphics / SQLite3），为将来的 Windows 版保留可移植性；单元测试覆盖最全 |
 | `PixSnapRender` | 把 Core 的模型画出来 | 只依赖 Core；编辑器画布和导出图片共用同一套绘制代码，保证所见即所得 |
 | `PixSnap` | macOS 应用本体 | 窗口、事件、系统框架集成 |
-| `PixSnapCoreTests` / `PixSnapRenderTests` / `PixSnapTests` | XCTest 单元测试 | 渲染测试直接比对像素；`PixSnapTests` 测操作栏、菜单和精修的状态与控件，不能碰 `HistoryLibrary.shared`（那是运行者自己的截图历史） |
+| `PixSnapCoreTests` / `PixSnapRenderTests` / `PixSnapTests` | XCTest 单元测试 | 渲染测试直接比对像素；`PixSnapTests` 测选区、操作栏、菜单和精修的状态与控件，不能碰 `HistoryLibrary.shared`（那是运行者自己的截图历史） |
 
 依赖方向严格单向：`PixSnap → PixSnapRender → PixSnapCore`。新增可测试的逻辑优先放进 Core。三个模块都打开了严格并发检查（`StrictConcurrency`），新代码不应带来并发警告。
 
@@ -99,11 +99,12 @@
 | `DevelopmentFlags.swift` | 开发用命令行参数分发（清单见 DEVELOPMENT.md） |
 | `JSONFile.swift` | 录屏旁的小 JSON（时间线、精修工程）读写，失败写日志 |
 | `HotKey.swift` | Carbon 全局快捷键封装 |
-| `CaptureCoordinator.swift` | 所有截图/录屏流程的总调度，见 §5.1 |
+| `CaptureCoordinator.swift` | 各种截图（区域、窗口、全屏、延时、长截图）从选好到留下的流程，录屏交给 `RecordingController`，见 §5.1 |
+| `ScreenSelection.swift` | 一次选区：冻结屏幕、逐屏显示选区窗口、把选中的区域或窗口交给发起者 |
 | `ScreenCapturer.swift` | ScreenCaptureKit 截屏与预热、显示器列表缓存 |
 | `SelectionOverlay.swift` | 每块屏幕一个全屏选区窗口 |
 | `WindowDetector.swift` | 枚举可见窗口（用于高亮和截取窗口）；`NSScreen.underMouse` |
-| `Floating/` | 浮动截图：`FloatingCaptureWindow`（窗口、缩放、钉住、拖出）、`FloatingActionBar`（操作栏和“更多”菜单，统一发出 `FloatingAction`）、`LiveTextSelection`（选取文字）、`FeedbackBadge` |
+| `Floating/` | 浮动截图：`FloatingCaptures`（所有浮动截图和编辑窗口，截图完成后的复制、入历史、浮出）、`FloatingCaptureWindow`（窗口、缩放、钉住、拖出）、`FloatingActionBar`（操作栏和“更多”菜单，统一发出 `FloatingAction`）、`LiveTextSelection`（选取文字）、`FeedbackBadge` |
 | `ActionMenuItem.swift` / `DeletionAlert.swift` | 用闭包响应的菜单项；永久删除前的确认框 |
 | `CaptureDrag.swift` / `ImageExporter.swift` | 拖出为文件、复制、保存、临时文件清理 |
 | `ScrollCapture.swift` | 长截图会话（定时截取、自动滚动、实时预览） |
@@ -116,7 +117,7 @@
 | `Editor/` | 编辑模式：窗口控制器、画布、工具与每工具记忆的样式 |
 | `History/` | `HistoryLibrary`（历史的文件与数据库门面）、`TextRecognizer`、时光胶片 |
 | `Notch/` | 刘海把手与窗口（`NotchController` / `NotchWindow`）、绳子的升降翻页搜索（`LinesController`）、洗衣篮（`BasketController`）、晾衣架视图与照片（`ClotheslineView` / `HangingPhotoView` / `PhotoPrint` / `ClipLayer`）、预览、动效、冲突引导 |
-| `Recording/` | 录屏设置面板、摄像头小窗、录制会话与 `ScreenRecorder`、`TimelineRecorder`、结果窗口、精修（`StudioWindow` 串起各部分；`StudioState` 是对录屏做的全部修改，`StudioPlayback` 播放，`StudioExporter` / `StudioMedia` 导出，`StudioInspector` / `StudioEditBar` / `StudioExportBar` / 轨道 / 打码是界面，`StudioPreferences` 记住上次的样式）、GIF 导出、图文教程 |
+| `Recording/` | `RecordingController`（从选好区域到结果窗口、退出前收尾）、录屏设置面板、摄像头小窗、录制会话与 `ScreenRecorder`、`TimelineRecorder`、结果窗口、精修（`StudioWindow` 串起各部分；`StudioState` 是对录屏做的全部修改，`StudioPlayback` 播放，`StudioExporter` / `StudioMedia` 导出，`StudioInspector` / `StudioEditBar` / `StudioExportBar` / 轨道 / 打码是界面，`StudioPreferences` 记住上次的样式）、GIF 导出、图文教程 |
 | `Settings/` | `AppSettings`（UserDefaults）、快捷键服务与录制器、设置窗口 |
 
 ## 4. 运行模型
@@ -124,7 +125,7 @@
 - **单进程菜单栏应用**：`LSUIElement = true`，`NSApp.setActivationPolicy(.accessory)`。
 - **主线程优先**：UI 相关类型标注 `@MainActor`。重活（图像编码、文字识别、视频导出、拼接）放到 `Task.detached` 或专用队列，结果回主线程。
 - **单例服务**：`AppSettings.shared`、`HistoryLibrary.shared`、`ScreenCapturer.shared`、`Updater.shared`。
-- **窗口生命周期**：协调者持有窗口数组（如 `floatingCaptures`、`editors`、`recordingResults`），窗口关闭时通过回调移除。
+- **窗口生命周期**：`FloatingCaptures` 持有浮动截图和编辑窗口，`RecordingController` 持有录屏结果窗口，窗口关闭时通过回调移除。
 - **非 Sendable 的系统对象**：`CGImage` 等不可变对象通过 `@unchecked Sendable` 包装（如 `SendableImage`）跨任务传递；`HistoryDatabase` 不是线程安全的，只在主线程使用。
 
 ## 5. 关键流程
@@ -133,7 +134,7 @@
 
 ```
 快捷键(HotKey) ─► CaptureShortcutService ─► AppDelegate.start(action)
-   ─► CaptureCoordinator.startCapture
+   ─► CaptureCoordinator.startCapture ─► ScreenSelection.start
         ├─ ScreenCapturer：先截光标所在屏幕，其余屏幕并行；每到一张立即建 SelectionWindow
         ├─ SelectionWindow：静止画面上拖选 / 单击窗口（WindowDetector）/ 放大镜
         └─ 松手 ─► 裁剪 CGImage ─► (可选)自动美化 ─► 存历史 ─► (可选)自动复制
@@ -320,7 +321,7 @@ swift test
 
 - `PixSnapCoreTests`：几何、命名、标注模型、撤销重做、历史数据库（含迁移）、拼接算法、时间线与放大计划、剪辑时间换算、导出档位、GIF 计划、去键盘声、版本比较等。
 - `PixSnapRenderTests`：标注、美化、窗口背景、放大镜、翻译贴字、精修帧、教程配图——直接检查输出像素。
-- App 层除操作栏、菜单和精修的控件外没有自动化 UI 测试，窗口与交互靠 [DEVELOPMENT.md](DEVELOPMENT.md) 中的调试参数直接打开具体界面手动验证。
+- App 层除选区、操作栏、菜单和精修的控件外没有自动化 UI 测试，窗口与交互靠 [DEVELOPMENT.md](DEVELOPMENT.md) 中的调试参数直接打开具体界面手动验证。
 
 ## 9. 工程约定
 

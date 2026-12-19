@@ -13,8 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The menu items for each capture mode, to show their shortcuts.
     private var captureMenuItems: [CaptureAction: NSMenuItem] = [:]
     private lazy var notch = NotchController(
-        onPick: { [weak self] entry in self?.coordinator.pinHistoryEntry(entry) },
-        onTranslate: { [weak self] entry in self?.coordinator.translateHistoryEntry(entry) }
+        onPick: { [weak self] entry in self?.coordinator.open(entry) },
+        onTranslate: { [weak self] entry in self?.coordinator.floating.translate(entry) }
     )
     private let notchConflicts = NotchConflictGuide()
 
@@ -53,9 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Quitting waits for a recording to be finished and kept, and for captures still being
     /// written to history.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard coordinator.isRecording || HistoryLibrary.shared.isWriting else { return .terminateNow }
+        guard coordinator.recordings.isRecording || HistoryLibrary.shared.isWriting else { return .terminateNow }
         Task {
-            await coordinator.finishRecordingBeforeQuitting()
+            await coordinator.recordings.finishBeforeQuitting()
             await HistoryLibrary.shared.finishWriting()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
@@ -125,8 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .recording: coordinator.toggleRecording()
         case .clothesline: notch.toggleOnScreenUnderMouse()
         case .filmStrip:
-            FilmStripWindow.toggle(onPick: { [weak self] entry in self?.coordinator.pinHistoryEntry(entry) },
-                                   onTranslate: { [weak self] entry in self?.coordinator.translateHistoryEntry(entry) })
+            FilmStripWindow.toggle(onPick: { [weak self] entry in self?.coordinator.open(entry) },
+                                   onTranslate: { [weak self] entry in self?.coordinator.floating.translate(entry) })
         }
     }
 
@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pinRecent(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID, let entry = recentEntries[id] else { return }
-        coordinator.pinHistoryEntry(entry)
+        coordinator.open(entry)
     }
 
     @objc private func captureFromMenu(_ item: NSMenuItem) {

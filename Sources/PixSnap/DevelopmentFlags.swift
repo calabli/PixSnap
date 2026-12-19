@@ -1,5 +1,6 @@
 import AppKit
 import PixSnapCore
+import PixSnapRender
 
 /// Runs what the command line asked for at launch (docs/DEVELOPMENT.md lists the flags): opening
 /// windows on given files, and making captures and recordings without anyone at the mouse.
@@ -33,20 +34,57 @@ struct DevelopmentFlags {
     /// `--edit <image>` opens an image in the annotation editor; `--pin <image>` floats it on screen
     /// (`--pinned`: pinned there); `--overlay <image>` selects from it as if it were the screen.
     private func openImages() {
-        if let image = arguments.file(after: "--edit") { coordinator.openEditor(forImageAt: image) }
-        if let image = arguments.file(after: "--pin") { coordinator.pinImage(at: image, pinned: arguments.contains("--pinned")) }
-        if let image = arguments.file(after: "--overlay") {
-            coordinator.showOverlay(forImageAt: image, selecting: arguments.rect(after: "--selection"))
+        if let capture = image(after: "--edit"), let screen = NSScreen.main { coordinator.floating.edit(capture, on: screen) }
+        if let capture = image(after: "--pin"), let window = coordinator.floating.pinInMiddle(capture) { use(window) }
+        if let capture = image(after: "--overlay") {
+            coordinator.startCapture(over: capture.image, selecting: arguments.rect(after: "--selection"))
         }
-        if let image = arguments.file(after: "--history-add") { coordinator.addToHistory(imageAt: image) }
+        // `--history-add <image>`: into history, as if it had just been captured.
+        if let capture = image(after: "--history-add") {
+            HistoryLibrary.shared.add(capture, sourceApp: NSWorkspace.shared.frontmostApplication)
+        }
         // 截图翻译 on the newest capture in history, as its menus do.
         if arguments.contains("--translate-newest"), let newest = HistoryLibrary.shared.recent(limit: 1).first {
-            coordinator.translateHistoryEntry(newest)
+            coordinator.floating.translate(newest)
         }
         // `--beautify-samples <image> <folder>`: 美化's guess for the image, and every style written to the folder.
         if let image = arguments.file(after: "--beautify-samples"),
            let folder = arguments.file(after: "--beautify-samples", position: 2, isDirectory: true) {
-            coordinator.writeBeautifySamples(imageAt: image, to: folder)
+            writeBeautifySamples(imageAt: image, to: folder)
+        }
+    }
+
+    private func image(after flag: String) -> Capture? {
+        arguments.file(after: flag).flatMap(Capture.init(contentsOf:))
+    }
+
+    /// What else was asked of the image `--pin` floated.
+    private func use(_ window: FloatingCaptureWindow) {
+        if arguments.contains("--pinned") { window.setPinned(true) }
+        if arguments.contains("--bar") { window.showBar() }
+        let actions: [(String, FloatingAction)] = [("--select-text", .selectText), ("--bigbang", .bigBang), ("--beautify", .beautify),
+                                                   ("--translate", .translate), ("--airdrop", .airDrop)]
+        for (flag, action) in actions where arguments.contains(flag) { window.perform(action) }
+    }
+
+    /// Prints 美化's guess for an image file, writes every style to `folder` as PNG, then quits.
+    private func writeBeautifySamples(imageAt url: URL, to folder: URL) {
+        guard let capture = Capture(contentsOf: url) else { return }
+        Task {
+            let signals = await ContentAnalyzer.signals(for: capture.image, sourceApp: nil)
+            let kind = ContentClassifier.classify(signals)
+            print("\(url.lastPathComponent): \(kind.title) — lines \(signals.lines.count), code \(String(format: "%.2f", ContentClassifier.codeScore(signals.lines))), "
+                + "text \(String(format: "%.2f", signals.textCoverage)), flat \(String(format: "%.2f", signals.flatness)), "
+                + "conc \(String(format: "%.2f", signals.concentration)), bright \(String(format: "%.2f", signals.brightness)), "
+                + "chat \(ContentClassifier.looksLikeChat(signals)), accent \(signals.accent)")
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stem = url.deletingPathExtension().lastPathComponent
+            for (index, style) in BeautifyStyle.choices(for: kind, signals).enumerated() {
+                guard let image = Beautifier.render(capture.image, scale: capture.scale, style: style),
+                      let png = ImageExporter.pngData(for: Capture(image: image, scale: capture.scale)) else { continue }
+                try? png.write(to: folder.appendingPathComponent("\(stem)-\(index)-\(style.name).png"))
+            }
+            exit(0)
         }
     }
 
@@ -102,13 +140,13 @@ struct DevelopmentFlags {
         // `--recording-setup x,y,w,h`: the panel before recording, for that region; with
         // `--auto-start seconds`, starts it and stops that long into the recording.
         if let region = arguments.rect(after: "--recording-setup") {
-            coordinator.setUpRecording(of: region, autoStart: arguments.number(after: "--auto-start"))
+            coordinator.recordings.setUp(of: region, autoStart: arguments.number(after: "--auto-start"))
         }
         // `--record x,y,w,h seconds [out.gif]`: records that region for that long, and exports a GIF
         // too if a path is given.
         if let region = arguments.rect(after: "--record") {
             let gif = arguments.file(after: "--record", position: 3).flatMap { $0.pathExtension == "gif" ? $0 : nil }
-            coordinator.startRecording(of: region, for: arguments.number(after: "--record", position: 2) ?? 3, gif: gif)
+            coordinator.recordings.record(region, for: arguments.number(after: "--record", position: 2) ?? 3, gif: gif)
         }
     }
 
