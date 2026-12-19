@@ -47,17 +47,19 @@ final class StudioInspector: NSView {
 
         let backgroundRow = NSStackView(views: [NSTextField(labelWithString: "背景"), backgroundPopup])
         backgroundRow.spacing = 8
+        let radiusRow = row("圆角", radiusSlider)
         let stack = NSStackView(views: [
             heading("放大"), zoomBox, row("倍数", scaleSlider), row("停留", holdSlider), zoomInfo,
             heading("鼠标和按键"), clickBox, haloBox, keysBox,
-            heading("背景"), backgroundRow, row("边距", paddingSlider), row("圆角", radiusSlider),
+            heading("背景"), backgroundRow, row("边距", paddingSlider), radiusRow,
             heading("打码"), mosaicButton, mosaicInfo,
             heading("声音"), keyNoiseBox,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        for view in [zoomInfo, keysBox, mosaicButton, mosaicInfo] { stack.setCustomSpacing(22, after: view) }
+        // Room before each heading.
+        for view in [zoomInfo, keysBox, radiusRow, mosaicInfo] { stack.setCustomSpacing(22, after: view) }
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 18, right: 18)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
