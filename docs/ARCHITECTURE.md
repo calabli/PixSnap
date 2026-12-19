@@ -219,6 +219,7 @@ RecordingSetupPanel（模式/麦克风/系统声音/摄像头）
 - 读取 `https://github.com/<owner>/PixSnap/releases/latest/download/latest.json`（普通下载，不走 API）。
 - `UpdateInfo.isUpdate(over:system:)` 比较版本号并检查 `minimumSystemVersion`。
 - 只接受 https 的 `.pkg` 地址（本地更新源可用本地文件）；关掉窗口即取消下载；流式下载到 `~/Library/Caches/com.pixsnap.PixSnap/Updates/`，边下边算 SHA-256，校验失败删除文件并报错；通过后交给系统“安装器”并退出应用。
+- 启动时和每天检查更新时，删除缓存里当前版本及更旧的安装包（“安装器”开着时跳过；更新的版本可能还没装，留着）。
 
 ## 6. 数据与文件格式
 

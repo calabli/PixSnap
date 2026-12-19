@@ -34,4 +34,11 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(decoded.url.lastPathComponent, "PixSnap-0.4.0.pkg")
         XCTAssertEqual(decoded.size, 123)
     }
+
+    func testUsedPackagesAreThisVersionsAndOlder() {
+        let names = ["PixSnap-0.7.2.pkg", "PixSnap-0.7.3.pkg", "PixSnap-0.7.10.pkg", "PixSnap-0.7.2.dmg", "PixSnap-old.pkg", "Other-0.1.0.pkg"]
+        let files = names.map { URL(fileURLWithPath: "/tmp/\($0)") }
+        XCTAssertEqual(UpdatePackage.used(among: files, current: "0.7.3").map(\.lastPathComponent), ["PixSnap-0.7.2.pkg", "PixSnap-0.7.3.pkg"])
+        XCTAssertEqual(UpdatePackage.used(among: files, current: "?"), [])
+    }
 }

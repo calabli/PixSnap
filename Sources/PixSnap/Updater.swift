@@ -39,6 +39,7 @@ final class Updater {
 
     /// Checks soon after launch if it's been a day, then keeps checking daily.
     func start() {
+        removeUsedPackages()
         timer?.invalidate()
         guard AppSettings.shared.checksForUpdates else { return }
         let last = UserDefaults.standard.object(forKey: Self.lastCheckKey) as? Date ?? .distantPast
@@ -47,7 +48,10 @@ final class Updater {
             MainActor.assumeIsolated {
                 self?.check(userInitiated: false)
                 self?.timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.check(userInitiated: false) }
+                    MainActor.assumeIsolated {
+                        self?.removeUsedPackages()
+                        self?.check(userInitiated: false)
+                    }
                 }
             }
         }
@@ -155,6 +159,23 @@ final class Updater {
 
     private nonisolated static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("com.pixsnap.PixSnap/Updates", isDirectory: true)
+
+    /// Deletes the downloaded installers of this version and older ones. Not while Installer is
+    /// open: it starts the new version before it's done with the package.
+    private func removeUsedPackages() {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.installer").isEmpty else { return }
+        let current = currentVersion
+        Task.detached(priority: .utility) {
+            let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
+            for file in UpdatePackage.used(among: files, current: current) {
+                do {
+                    try FileManager.default.removeItem(at: file)
+                } catch {
+                    NSLog("PixSnap could not delete a used installer: \(error)")
+                }
+            }
+        }
+    }
 
     private func install(_ info: UpdateInfo, in window: UpdateWindow) {
         // Only ever hand an installer package to the system, and one that came over a secure

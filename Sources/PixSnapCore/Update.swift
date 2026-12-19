@@ -55,3 +55,20 @@ public struct UpdateInfo: Codable, Equatable, Sendable {
         return running >= needed
     }
 }
+
+/// The installers that updating downloads (`PixSnap-0.7.3.pkg`).
+public enum UpdatePackage {
+    /// The version in an installer's file name; nil for any other file.
+    public static func version(of file: URL) -> AppVersion? {
+        let name = file.deletingPathExtension().lastPathComponent
+        guard file.pathExtension.lowercased() == "pkg", name.hasPrefix("PixSnap-") else { return nil }
+        return AppVersion(String(name.dropFirst("PixSnap-".count)))
+    }
+
+    /// The ones there's no more use for with `current` running: its own and older ones. A newer one
+    /// may be waiting in Installer.
+    public static func used(among files: [URL], current: String) -> [URL] {
+        guard let current = AppVersion(current) else { return [] }
+        return files.filter { file in version(of: file).map { $0 <= current } ?? false }
+    }
+}
