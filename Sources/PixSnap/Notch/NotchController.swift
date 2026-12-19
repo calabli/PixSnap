@@ -92,7 +92,7 @@ final class NotchController {
     }
 
     /// The days to hang: every capture, or with `query`, the ones whose text or app matches. `found` counts every match.
-    private static func days(matching query: String) -> NotchWindow.Lines {
+    private static func days(matching query: String) -> LinesController.Lines {
         let settings = AppSettings.shared
         let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
         // All of history, a scroll at a time.
@@ -106,6 +106,6 @@ final class NotchController {
                 ? "还没有截图。按 \(settings.captureShortcut.displayString) 截一张，它就会挂在这里。"
                 : "截图历史已在设置中关闭。"
         }
-        return NotchWindow.Lines(days: days, emptyMessage: empty, found: searching ? entries.count : nil)
+        return LinesController.Lines(days: days, emptyMessage: empty, found: searching ? entries.count : nil)
     }
 }

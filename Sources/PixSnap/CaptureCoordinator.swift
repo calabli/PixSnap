@@ -130,11 +130,11 @@ final class CaptureCoordinator {
         if pinned { floating.setPinned(true) }
         let arguments = LaunchArguments.current
         if arguments.contains("--bar") { floating.showBar() }
-        if arguments.contains("--select-text") { floating.selectText() }
-        if arguments.contains("--bigbang") { floating.bigBangNow() }
-        if arguments.contains("--beautify") { floating.beautifyNow() }
-        if arguments.contains("--translate") { floating.translateNow() }
-        if arguments.contains("--airdrop") { floating.airDropNow() }
+        if arguments.contains("--select-text") { floating.perform(.selectText) }
+        if arguments.contains("--bigbang") { floating.perform(.bigBang) }
+        if arguments.contains("--beautify") { floating.perform(.beautify) }
+        if arguments.contains("--translate") { floating.perform(.translate) }
+        if arguments.contains("--airdrop") { floating.perform(.airDrop) }
     }
 
     /// Development: what 美化 makes of an image file — its guess printed, every style written to

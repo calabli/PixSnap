@@ -41,7 +41,7 @@
 | `PixSnapCore` | 与平台无关的逻辑和数据模型 | 不依赖 AppKit，只用 Foundation（个别文件条件引入 CoreGraphics / SQLite3），为将来的 Windows 版保留可移植性；单元测试覆盖最全 |
 | `PixSnapRender` | 把 Core 的模型画出来 | 只依赖 Core；编辑器画布和导出图片共用同一套绘制代码，保证所见即所得 |
 | `PixSnap` | macOS 应用本体 | 窗口、事件、系统框架集成 |
-| `PixSnapCoreTests` / `PixSnapRenderTests` | XCTest 单元测试 | 渲染测试直接比对像素 |
+| `PixSnapCoreTests` / `PixSnapRenderTests` / `PixSnapTests` | XCTest 单元测试 | 渲染测试直接比对像素；`PixSnapTests` 测操作栏和菜单，不能碰 `HistoryLibrary.shared`（那是运行者自己的截图历史） |
 
 依赖方向严格单向：`PixSnap → PixSnapRender → PixSnapCore`。新增可测试的逻辑优先放进 Core。三个模块都打开了严格并发检查（`StrictConcurrency`），新代码不应带来并发警告。
 
@@ -63,6 +63,7 @@
 | `LaunchArguments.swift` | 解析命令行参数 |
 | `HistoryDatabase.swift` | 历史索引（SQLite），见 §6.1 |
 | `HistoryGrouping.swift` / `ClotheslineLayout.swift` / `FilmStrip.swift` | 晾衣架按天分绳、照片尺寸排布、胶片布局 |
+| `FloatingLayout.swift` / `FallPath.swift` | 浮动截图与操作栏的位置、缩放档位；照片掉进洗衣篮的轨迹 |
 | `RopeStyle.swift` | 绳子粗细、颜色、材质 |
 | `ScrollStitcher.swift` | 长截图拼接算法，见 §5.4 |
 | `Beautify.swift` | 美化：内容类型判断、推荐样式、用户方案 |
@@ -102,7 +103,8 @@
 | `ScreenCapturer.swift` | ScreenCaptureKit 截屏与预热、显示器列表缓存 |
 | `SelectionOverlay.swift` | 每块屏幕一个全屏选区窗口 |
 | `WindowDetector.swift` | 枚举可见窗口（用于高亮和截取窗口）；`NSScreen.underMouse` |
-| `FloatingCapture.swift` | 浮动截图窗口与操作栏、快捷标注、缩放、钉住、实况文本 |
+| `Floating/` | 浮动截图：`FloatingCaptureWindow`（窗口、缩放、钉住、拖出）、`FloatingActionBar`（操作栏和“更多”菜单，统一发出 `FloatingAction`）、`LiveTextSelection`（选取文字）、`FeedbackBadge` |
+| `ActionMenuItem.swift` / `DeletionAlert.swift` | 用闭包响应的菜单项；永久删除前的确认框 |
 | `CaptureDrag.swift` / `ImageExporter.swift` | 拖出为文件、复制、保存、临时文件清理 |
 | `ScrollCapture.swift` | 长截图会话（定时截取、自动滚动、实时预览） |
 | `CountdownWindow.swift` | 延时截图倒计时 |
@@ -113,7 +115,7 @@
 | `Updater.swift` | 自动更新与“软件更新”窗口 |
 | `Editor/` | 编辑模式：窗口控制器、画布、工具与每工具记忆的样式 |
 | `History/` | `HistoryLibrary`（历史的文件与数据库门面）、`TextRecognizer`、时光胶片 |
-| `Notch/` | 刘海把手（`NotchController` / `NotchWindow`）、晾衣架视图与绳子、洗衣篮、预览、动效、冲突引导 |
+| `Notch/` | 刘海把手与窗口（`NotchController` / `NotchWindow`）、绳子的升降翻页搜索（`LinesController`）、洗衣篮（`BasketController`）、晾衣架视图与照片（`ClotheslineView` / `HangingPhotoView` / `PhotoPrint` / `ClipLayer`）、预览、动效、冲突引导 |
 | `Recording/` | 录屏设置面板、摄像头小窗、录制会话与 `ScreenRecorder`、`TimelineRecorder`、结果窗口、精修（窗口、轨道、打码、媒体导出）、GIF 导出、图文教程 |
 | `Settings/` | `AppSettings`（UserDefaults）、快捷键服务与录制器、设置窗口 |
 
@@ -210,6 +212,7 @@ RecordingSetupPanel（模式/麦克风/系统声音/摄像头）
 ### 5.8 晾衣架与刘海
 
 - `NotchController` 为每块屏幕建一个 `NotchWindow`（刘海处覆盖刘海，无刘海屏是顶部小黑条，或按设置挪到刘海旁边），显示器变化或设置变化时重建。
+- `NotchWindow` 只管把手、展开收起、按键和对照片的操作；绳子交给 `LinesController`，洗衣篮（含下落动画、⌘Z）交给 `BasketController`。
 - 下拉手势直接驱动绳子位置，超过阈值或单击则展开；展开后窗口只在有内容的位置接收点击，其余点击穿透。
 - `ClotheslineView` 按 `HistoryGrouping` 分绳、`ClotheslineLayout` 排布；`RopeView` 画二次曲线绳子；`Motion` 提供系统弹簧参数，动画可被打断并从当前状态继续。
 - `NotchConflictGuide` 监听应用启动，发现已知刘海应用时引导用户选择共存方式。
@@ -317,7 +320,7 @@ swift test
 
 - `PixSnapCoreTests`：几何、命名、标注模型、撤销重做、历史数据库（含迁移）、拼接算法、时间线与放大计划、剪辑时间换算、导出档位、GIF 计划、去键盘声、版本比较等。
 - `PixSnapRenderTests`：标注、美化、窗口背景、放大镜、翻译贴字、精修帧、教程配图——直接检查输出像素。
-- App 层（窗口与交互）没有自动化 UI 测试，靠 [DEVELOPMENT.md](DEVELOPMENT.md) 中的调试参数直接打开具体界面手动验证。
+- App 层除操作栏和菜单外没有自动化 UI 测试，窗口与交互靠 [DEVELOPMENT.md](DEVELOPMENT.md) 中的调试参数直接打开具体界面手动验证。
 
 ## 9. 工程约定
 

@@ -14,6 +14,7 @@ let package = Package(
         // Core Graphics / Core Image drawing: annotations, 美化, translation, recording finish, guides.
         .target(name: "PixSnapRender", dependencies: ["PixSnapCore"], swiftSettings: settings),
         .executableTarget(name: "PixSnap", dependencies: ["PixSnapCore", "PixSnapRender"], swiftSettings: settings),
+        .testTarget(name: "PixSnapTests", dependencies: ["PixSnap"]),
         .testTarget(name: "PixSnapCoreTests", dependencies: ["PixSnapCore"]),
         .testTarget(name: "PixSnapRenderTests", dependencies: ["PixSnapRender"]),
     ],

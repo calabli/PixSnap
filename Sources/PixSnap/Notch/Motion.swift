@@ -14,6 +14,29 @@ enum Motion {
         return spring
     }
 
+    /// For views and windows sliding into place: goes a little past, then settles.
+    static let settle = CAMediaTimingFunction(controlPoints: 0.25, 1.3, 0.4, 1)
+
+    /// `layer` swells a little as it fades, then is gone: a soft "poof".
+    static func poof(_ layer: CALayer) {
+        let scale = (layer.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1
+        immediately {
+            layer.opacity = 0
+            layer.setValue(scale * 1.25, forKeyPath: "transform.scale")
+        }
+        let swell = CABasicAnimation(keyPath: "transform.scale")
+        swell.fromValue = scale
+        swell.toValue = scale * 1.25
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [swell, fade]
+        group.duration = 0.3
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        run(on: layer, ["poof": group]) { layer.removeFromSuperlayer() }
+    }
+
     /// Runs `animations` on `layer` and calls `completion` when they're done.
     static func run(on layer: CALayer, _ animations: [String: CAAnimation], completion: (() -> Void)? = nil) {
         CATransaction.begin()
