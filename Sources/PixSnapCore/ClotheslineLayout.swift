@@ -58,9 +58,15 @@ public enum ClotheslineLayout {
     /// How many of the newest photos (`pointSizes`, oldest first) fit on one rope at `height`;
     /// always at least one.
     public static func fittingCount(pointSizes: [CGSize], ropeLength: CGFloat, height: CGFloat, padding: CGFloat = 0) -> Int {
-        var count = pointSizes.count
-        while count > 1, !fits(pointSizes.suffix(count), at: height, ropeLength: ropeLength, padding: padding) { count -= 1 }
-        return count
+        let maxWidth = panoramaWidth(ropeLength: ropeLength)
+        var used = minimumGap, count = 0
+        for source in pointSizes.reversed() {
+            used += photoSize(source, at: height, maxWidth: maxWidth).width + padding + minimumGap
+            guard used <= ropeLength else { break }
+            count += 1
+        }
+        // One hangs even where it doesn't fit.
+        return min(max(count, 1), pointSizes.count)
     }
 
     /// One rope's worth of captures: a whole day, or part of a day too full for one rope.

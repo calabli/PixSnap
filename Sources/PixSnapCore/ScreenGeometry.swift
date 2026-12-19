@@ -42,4 +42,38 @@ public enum ScreenGeometry {
             height: size.height
         )
     }
+
+    /// `size` shrunk to leave at least `margins` (both sides together) of `container` free, and to
+    /// at most `maximumScale` of itself; never enlarged. Rounded to whole points.
+    public static func fitted(_ size: CGSize, in container: CGRect, margins: CGSize, maximumScale: CGFloat = 1) -> CGSize {
+        let scale = min(maximumScale, (container.width - margins.width) / max(size.width, 1), (container.height - margins.height) / max(size.height, 1))
+        return CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+    }
+
+    /// Where a floating capture of `size` goes: centered on `center` as far as it fits in
+    /// `visible`, shrunk when it's too big, with room left under it for its bar.
+    public static func floatingFrame(for size: CGSize, around center: CGPoint, in visible: CGRect) -> CGRect {
+        let fitted = floatingSize(for: size, in: visible)
+        return CGRect(origin: CGPoint(x: floatingX(width: fitted.width, around: center.x, in: visible),
+                                      y: min(max(center.y - fitted.height / 2, visible.minY + 50), visible.maxY - fitted.height - 10)),
+                      size: fitted)
+    }
+
+    /// Like `floatingFrame(for:around:in:)`, hanging down from `top` (or the top of `visible`)
+    /// instead of centered: a long screenshot starts where its region did.
+    public static func floatingFrame(for size: CGSize, centerX: CGFloat, top: CGFloat, in visible: CGRect) -> CGRect {
+        let fitted = floatingSize(for: size, in: visible)
+        return CGRect(origin: CGPoint(x: floatingX(width: fitted.width, around: centerX, in: visible),
+                                      y: min(top, visible.maxY - 10) - fitted.height),
+                      size: fitted)
+    }
+
+    /// The size a floating capture gets on a screen: its own, or what fits with the bar under it.
+    public static func floatingSize(for size: CGSize, in visible: CGRect) -> CGSize {
+        fitted(size, in: visible, margins: CGSize(width: 40, height: 60))
+    }
+
+    private static func floatingX(width: CGFloat, around center: CGFloat, in visible: CGRect) -> CGFloat {
+        min(max(center - width / 2, visible.minX + 10), visible.maxX - width - 10)
+    }
 }

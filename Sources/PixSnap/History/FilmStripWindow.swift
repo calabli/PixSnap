@@ -47,6 +47,9 @@ final class FilmStripWindow: NSPanel, NSCollectionViewDataSource, NSCollectionVi
         let preview = PhotoPreviewWindow(screenFrame: screenFrame, level: NSWindow.Level(rawValue: level.rawValue + 1))
         preview.onPick = { [weak self] entry in self?.pick(entry) }
         preview.onClose = { [weak self] in self?.preview.dismiss() }
+        preview.onDragOut = { [weak self] entry, view, frame, image, event in
+            self?.dragOut(entry, from: view, frame: frame, image: image, event: event) { self?.preview.endDragOut() }
+        }
         return preview
     }()
     private let screenFrame: CGRect
@@ -240,14 +243,10 @@ final class FilmStripWindow: NSPanel, NSCollectionViewDataSource, NSCollectionVi
         onTranslate?(entry)
     }
 
-    fileprivate func dragOut(_ entry: HistoryEntry, from view: NSView, frame: CGRect, image: NSImage, event: NSEvent) {
-        if entry.isRecording {
-            guard let video = HistoryLibrary.shared.videoURL(for: entry) else { return }
-            CaptureDrag.begin(file: video, image: image, from: frame, in: view, event: event, ended: { _ in })
-        } else {
-            guard let capture = HistoryLibrary.shared.loadCapture(entry) else { return }
-            CaptureDrag.begin(capture, image: image, from: frame, in: view, event: event, ended: { _ in })
-        }
+    /// `ended` is called when the drag is over, however it went.
+    fileprivate func dragOut(_ entry: HistoryEntry, from view: NSView, frame: CGRect, image: NSImage, event: NSEvent,
+                             ended: @escaping () -> Void = {}) {
+        if !CaptureDrag.begin(entry, image: image, from: frame, in: view, event: event, ended: { _ in ended() }) { NSSound.beep() }
     }
 
     fileprivate func menu(for entry: HistoryEntry) -> NSMenu {

@@ -7,12 +7,13 @@ import Foundation
 /// just moves the place. Rows are compared by hash.
 ///
 /// Rows that stay put while the content moves (a sticky header or footer) are found the first time
-/// anything moves; from then on they're set aside, kept once at the top and bottom of the result,
-/// and the frames are matched on what's between them.
+/// it scrolls; from then on they're set aside, kept once at the top and bottom of the result, and
+/// the frames are matched on what's between them. A change that isn't scrolling (an animation, a
+/// blinking cursor) says nothing about them.
 ///
 /// Frames are 8-bit RGBA, top row first, `width × 4` bytes per row.
 public final class ScrollStitcher {
-    public enum Outcome: Equatable {
+    public enum Outcome: Equatable, Sendable {
         /// The first frame.
         case started
         /// New rows came into view at the bottom and were added.
@@ -40,6 +41,8 @@ public final class ScrollStitcher {
     private var headerRows = 0
     private var footerRows = 0
     private var bandsKnown = false
+    /// Fewer content rows than this aren't enough to match on.
+    private static let minimumBodyRows = 8
 
     /// The scrolling content: pieces of rows, top first, so adding above doesn't copy everything.
     private var pieces: [[UInt8]] = []
@@ -79,11 +82,9 @@ public final class ScrollStitcher {
             return .started
         }
         if frame.hashes == previous.hashes { return .unchanged }
-        if !bandsKnown { findBands(previous: previous, next: frame) }
-
-        let start = headerRows, count = frameHeight - headerRows - footerRows
-        guard count >= 8, let offset = locate(frame, start: start, count: count) else { return .lost }
+        guard let offset = bandsKnown ? locate(frame) : locateFindingBands(frame, after: previous) else { return .lost }
         last = frame
+        let start = headerRows, count = frameHeight - headerRows - footerRows
 
         if offset < 0 {
             // Rows above the top of the image came into view.
@@ -111,32 +112,48 @@ public final class ScrollStitcher {
         return .moved
     }
 
-    /// The first time the content moves, rows that stayed put at the top and bottom are a sticky
-    /// header and footer. They're taken out of the body (which is still just the first frame).
-    private func findBands(previous: Frame, next: Frame) {
+    /// Finds the frame's place while the header and footer aren't known yet. Rows that stayed put
+    /// are only taken for them if what's between turns out to have scrolled; otherwise something
+    /// just changed in place, and the body goes back to the whole first frame.
+    private func locateFindingBands(_ frame: Frame, after previous: Frame) -> Int? {
+        let whole = (pieces: pieces, hashes: bodyHashes)
+        setBandsAside(previous: previous, next: frame)
+        if let offset = locate(frame), offset != 0 {
+            bandsKnown = true
+            return offset
+        }
+        (pieces, bodyHashes) = whole
+        (header, footer, headerRows, footerRows) = ([], [], 0, 0)
+        guard let offset = locate(frame) else { return nil }
+        bandsKnown = offset != 0
+        return offset
+    }
+
+    /// Takes the rows that are the same at the top and bottom of both frames out of the body (which
+    /// is still just the first frame).
+    private func setBandsAside(previous: Frame, next: Frame) {
         var top = 0
         while top < frameHeight, previous.hashes[top] == next.hashes[top] { top += 1 }
         var bottom = 0
         while bottom < frameHeight - top, previous.hashes[frameHeight - 1 - bottom] == next.hashes[frameHeight - 1 - bottom] { bottom += 1 }
         // Leave enough between them to match on.
-        guard frameHeight - top - bottom >= 8 else { return }
-        bandsKnown = true
-        guard top > 0 || bottom > 0, let first = pieces.first, pieces.count == 1 else { return }
+        guard frameHeight - top - bottom >= Self.minimumBodyRows, top > 0 || bottom > 0, let first = pieces.first, pieces.count == 1 else { return }
         headerRows = top
         footerRows = bottom
         header = Array(first[0 ..< top * bytesPerRow])
         footer = Array(first[(frameHeight - bottom) * bytesPerRow ..< frameHeight * bytesPerRow])
         pieces = [Array(first[top * bytesPerRow ..< (frameHeight - bottom) * bytesPerRow])]
         bodyHashes = Array(bodyHashes[top ..< frameHeight - bottom])
-        place = 0
     }
 
-    /// Where the frame's content rows (`count` of them from `start`) sit in the body: the offset of
-    /// its first one, which may be above the top (negative) or run past the bottom. Only rows with
+    /// Where the frame's content rows (those between the header and footer) sit in the body: the
+    /// offset of its first one, which may be above the top (negative) or run past the bottom. Only rows with
     /// something in them count (a blank row matches any other blank row), and a few may differ, for
     /// a blinking cursor or an animation. Among equally good places, the one nearest the last wins,
     /// which keeps repeating patterns like list rows from jumping.
-    private func locate(_ frame: Frame, start: Int, count: Int) -> Int? {
+    private func locate(_ frame: Frame) -> Int? {
+        let start = headerRows, count = frameHeight - headerRows - footerRows
+        guard count >= Self.minimumBodyRows else { return nil }
         let minimumOverlap = max(12, count / 10)
         let lowest = max(place - count + minimumOverlap, -(count - minimumOverlap))
         let highest = min(place + count - minimumOverlap, bodyHashes.count - minimumOverlap)

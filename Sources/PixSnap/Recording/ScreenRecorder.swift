@@ -6,12 +6,16 @@ import ScreenCaptureKit
 /// frames (leaving out the recording's own frame and controls), and AVAssetWriter encodes them as they come.
 /// The system's sound and the microphone, when asked for, go into AAC tracks of their own. Pausing
 /// drops what comes in meanwhile and closes the gap, so the video plays straight through.
-final class ScreenRecorder: NSObject, SCStreamOutput, @unchecked Sendable {
+final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// The file being written, in Caches until saved somewhere.
     let url: URL
     let pixelSize: CGSize
+    /// The system ended the recording by itself (the display went away, or it was stopped from the
+    /// menu bar). What was recorded is still there to `stop()` and keep. Set before starting.
+    var onInterrupted: (@Sendable () -> Void)?
 
-    private let stream: SCStream
+    /// Made last, as it needs the recorder for its delegate.
+    private var stream: SCStream!
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
     private let systemAudio: AVAssetWriterInput?
@@ -56,8 +60,6 @@ final class ScreenRecorder: NSObject, SCStreamOutput, @unchecked Sendable {
         } else {
             usesMicrophone = false
         }
-        stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
-
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         // Enough for sharp text; scales with size and frame rate.
         let bitRate = min(40_000_000, max(2_000_000, Int(pixelSize.width * pixelSize.height * Double(fps) * 0.12)))
@@ -75,6 +77,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, @unchecked Sendable {
         systemAudio = recordsSystemAudio ? Self.audioInput(channels: 2) : nil
         microphone = usesMicrophone ? Self.audioInput(channels: 1) : nil
         super.init()
+        stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         writer.add(input)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         if let systemAudio {
@@ -128,41 +131,61 @@ final class ScreenRecorder: NSObject, SCStreamOutput, @unchecked Sendable {
     }
 
     /// Stops and finishes the file. Returns how long the recording is, or nil if nothing was
-    /// recorded.
+    /// recorded (there's no file then).
     func stop() async -> Double? {
+        // Frames only come when something changes, so the last one can be long ago; the video
+        // still runs until now, showing it.
+        let stopped = queue.sync { (pausedAt ?? Self.now) - pausedFor }
         try? await stream.stopCapture()
-        let (first, last): (CMTime?, CMTime?) = queue.sync {
-            input.markAsFinished()
-            systemAudio?.markAsFinished()
-            microphone?.markAsFinished()
-            return (firstTime, lastTime)
+        let times: (first: CMTime, last: CMTime)? = queue.sync {
+            guard writer.status == .writing, let firstTime, let lastTime else { return nil }
+            finishInputs()
+            return (firstTime, max(lastTime, stopped))
         }
-        guard let first, let last else {
-            writer.cancelWriting()
+        guard let times else {
+            discard()
             return nil
         }
-        writer.endSession(atSourceTime: last)
+        writer.endSession(atSourceTime: times.last)
         await writer.finishWriting()
-        guard writer.status == .completed else { return nil }
-        return max(0, (last - first).seconds)
+        guard writer.status == .completed else {
+            discard()
+            return nil
+        }
+        return max(0, (times.last - times.first).seconds)
     }
 
     /// Stops and throws the file away.
     func cancel() async {
         try? await stream.stopCapture()
+        discard()
+    }
+
+    private func finishInputs() {
+        input.markAsFinished()
+        systemAudio?.markAsFinished()
+        microphone?.markAsFinished()
+    }
+
+    private func discard() {
         queue.sync {
-            input.markAsFinished()
-            systemAudio?.markAsFinished()
-            microphone?.markAsFinished()
+            if let error = writer.error { NSLog("PixSnap recording failed: \(error)") }
+            if writer.status == .writing { writer.cancelWriting() }
         }
-        writer.cancelWriting()
         try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: SCStreamDelegate
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        NSLog("PixSnap recording was stopped by the system: \(error)")
+        onInterrupted?()
     }
 
     // MARK: SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard sampleBuffer.isValid, pausedAt == nil else { return }
+        guard sampleBuffer.isValid, pausedAt == nil, writer.status == .writing else { return }
         if type == .screen {
             guard Self.isComplete(sampleBuffer), let buffer = shifted(sampleBuffer) else { return }
             let time = buffer.presentationTimeStamp

@@ -20,12 +20,10 @@ public enum WindowBackdrop {
         guard colors != nil || shadow else { return window }
         let inset = Int(((colors == nil ? shadowRoom : padding) * scale).rounded())
         let width = window.width + inset * 2, height = window.height + inset * 2
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext.rgba(width: width, height: height) else { return nil }
+        let space = CGColorSpace.pixSnap
         if let colors {
-            let cgColors = colors.map { CGColor(colorSpace: space, components: [$0.red, $0.green, $0.blue, 1])! } as CFArray
+            let cgColors = colors.map { CGColor(srgbRed: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } as CFArray
             if let gradient = CGGradient(colorsSpace: space, colors: cgColors, locations: nil) {
                 // Top-left to bottom-right.
                 context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(height)), end: CGPoint(x: CGFloat(width), y: 0), options: [])
@@ -33,7 +31,7 @@ public enum WindowBackdrop {
         }
         if shadow {
             context.setShadow(offset: CGSize(width: 0, height: -shadowDrop * scale), blur: shadowBlur * scale,
-                              color: CGColor(colorSpace: space, components: [0, 0, 0, 0.45]))
+                              color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45))
         }
         context.draw(window, in: CGRect(x: inset, y: inset, width: window.width, height: window.height))
         return context.makeImage()

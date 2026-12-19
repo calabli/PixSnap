@@ -14,15 +14,13 @@ public enum Beautifier {
     /// Brightness, flatness, color concentration and accent color, from a small copy of `image`.
     public static func measure(_ image: CGImage) -> (brightness: Double, flatness: Double, concentration: Double, accent: RGB) {
         let side = 96
-        var data = [UInt8](repeating: 0, count: side * side * 4)
-        guard let context = CGContext(data: &data, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (1, 1, 1, RGB(0.5, 0.5, 0.5)) }
+        guard let context = CGContext.rgba(width: side, height: side) else { return (1, 1, 1, RGB(0.5, 0.5, 0.5)) }
         context.interpolationQuality = .medium
         // Transparency (a window's corners) counts as white.
         context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let data = context.rgbaBytes
 
         var brightness = 0.0, flatPairs = 0, pairs = 0
         var buckets: [Int: (count: Int, red: Int, green: Int, blue: Int)] = [:]
@@ -72,16 +70,15 @@ public enum Beautifier {
         let cardSize = CGSize(width: CGFloat(image.width) + bezel * 2, height: CGFloat(image.height) + titleBar + statusBar + bezel * 2)
         let pad = (CGFloat(style.paddingPoints(width: Double(cardSize.width / scale), height: Double(cardSize.height / scale))) * scale).rounded()
         let width = Int(cardSize.width + pad * 2), height = Int(cardSize.height + pad * 2)
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let space = CGColorSpace.pixSnap
+        guard let context = CGContext.rgba(width: width, height: height) else { return nil }
         let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         context.interpolationQuality = .high
 
         // With no room around it, there's no background either: the corners stay clear.
         switch pad > 0 ? style.background : nil {
         case let .gradient(from, to):
-            let colors = [cgColor(from, space), cgColor(to, space)] as CFArray
+            let colors = [from.cgColor, to.cgColor] as CFArray
             if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: nil) {
                 context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: canvas.height), end: CGPoint(x: canvas.width, y: 0), options: [])
             }
@@ -103,9 +100,9 @@ public enum Beautifier {
         if let shadow = shadow(style.shadow) {
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -shadow.drop * scale), blur: shadow.blur * scale,
-                              color: CGColor(colorSpace: space, components: [0, 0, 0, shadow.alpha]))
+                              color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: shadow.alpha))
             context.addPath(shape)
-            context.setFillColor(CGColor(colorSpace: space, components: [0, 0, 0, 1])!)
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
             context.fillPath()
             context.restoreGState()
         }
@@ -122,7 +119,7 @@ public enum Beautifier {
         if case let .window(dark) = style.frame {
             drawTitleBar(in: CGRect(x: card.minX, y: card.maxY - titleBar, width: card.width, height: titleBar), dark: dark, scale: scale, context: context)
             // The screenshot's own background shows under any transparency.
-            context.setFillColor(dark ? CGColor(colorSpace: space, components: [0.12, 0.12, 0.13, 1])! : CGColor(colorSpace: space, components: [1, 1, 1, 1])!)
+            context.setFillColor(dark ? CGColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
             context.fill(CGRect(x: card.minX, y: card.minY, width: card.width, height: card.height - titleBar))
         }
         context.draw(image, in: CGRect(x: card.minX, y: card.minY, width: CGFloat(image.width), height: CGFloat(image.height)))
@@ -133,7 +130,7 @@ public enum Beautifier {
             context.setLineWidth(scale)
             let dark: Bool
             if case let .window(isDark) = style.frame { dark = isDark } else { dark = false }
-            context.setStrokeColor(dark ? CGColor(colorSpace: space, components: [1, 1, 1, 0.14])! : CGColor(colorSpace: space, components: [0, 0, 0, 0.12])!)
+            context.setStrokeColor(dark ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14) : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.12))
             context.strokePath()
         }
         return context.makeImage()
@@ -143,8 +140,7 @@ public enum Beautifier {
     /// status bar in the screenshot's top color with 9:41, the Dynamic Island, signal and battery.
     private static func drawPhone(_ image: CGImage, card: CGRect, screen: CGRect, radius: CGFloat, screenRadius: CGFloat,
                                   statusBar: CGFloat, dark: Bool, scale: CGFloat, context: CGContext) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        func color(_ white: CGFloat, _ alpha: CGFloat = 1) -> CGColor { CGColor(colorSpace: space, components: [white, white, white, alpha])! }
+        func color(_ white: CGFloat, _ alpha: CGFloat = 1) -> CGColor { CGColor(srgbRed: white, green: white, blue: white, alpha: alpha) }
 
         // The body, with a hairline rim like polished metal.
         let body = CGPath(roundedRect: card, cornerWidth: radius, cornerHeight: radius, transform: nil)
@@ -166,7 +162,7 @@ public enum Beautifier {
         context.clip()
         let bar = CGRect(x: screen.minX, y: screen.maxY - statusBar, width: screen.width, height: statusBar)
         let top = topColor(of: image)
-        context.setFillColor(CGColor(colorSpace: space, components: [top.red, top.green, top.blue, 1])!)
+        context.setFillColor(top.cgColor)
         context.fill(bar)
         context.draw(image, in: CGRect(x: screen.minX, y: screen.minY, width: CGFloat(image.width), height: CGFloat(image.height)))
         drawStatusBar(in: bar, light: top.luminance > 0.55, scale: scale, context: context)
@@ -175,21 +171,18 @@ public enum Beautifier {
 
     /// The color across the screenshot's top edge, for the status bar above it.
     private static func topColor(of image: CGImage) -> RGB {
-        var pixel = [UInt8](repeating: 255, count: 4)
-        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+        guard let context = CGContext.rgba(width: 1, height: 1),
               let row = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: min(4, image.height))) else { return RGB(1, 1, 1) }
         context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
         context.draw(row, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let pixel = context.rgbaBytes
         return RGB(Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255)
     }
 
     /// 9:41 on the left, the Dynamic Island in the middle, signal bars and the battery on the right.
     private static func drawStatusBar(in bar: CGRect, light: Bool, scale: CGFloat, context: CGContext) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let ink = light ? CGColor(colorSpace: space, components: [0, 0, 0, 1])! : CGColor(colorSpace: space, components: [1, 1, 1, 1])!
+        let ink = light ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
         // Laid out as on a 393-point-wide iPhone, whose status bar is 54 points tall.
         let unit = bar.width / 393
         let middle = bar.maxY - 28 * unit
@@ -197,7 +190,7 @@ public enum Beautifier {
         // The island: a black pill.
         let island = CGRect(x: bar.midX - 63 * unit, y: bar.maxY - 11 * unit - 37 * unit, width: 126 * unit, height: 37 * unit)
         context.addPath(CGPath(roundedRect: island, cornerWidth: island.height / 2, cornerHeight: island.height / 2, transform: nil))
-        context.setFillColor(CGColor(colorSpace: space, components: [0, 0, 0, 1])!)
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
         context.fillPath()
 
         // 9:41
@@ -241,18 +234,17 @@ public enum Beautifier {
 
     /// The red, yellow and green buttons on a plain bar.
     private static func drawTitleBar(in rect: CGRect, dark: Bool, scale: CGFloat, context: CGContext) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        context.setFillColor(dark ? CGColor(colorSpace: space, components: [0.17, 0.17, 0.18, 1])! : CGColor(colorSpace: space, components: [0.93, 0.93, 0.93, 1])!)
+        context.setFillColor(dark ? CGColor(srgbRed: 0.17, green: 0.17, blue: 0.18, alpha: 1) : CGColor(srgbRed: 0.93, green: 0.93, blue: 0.93, alpha: 1))
         context.fill(rect)
-        let colors: [[CGFloat]] = [[1, 0.37, 0.34, 1], [1, 0.74, 0.18, 1], [0.16, 0.79, 0.25, 1]]
+        let colors = [RGB(1, 0.37, 0.34), RGB(1, 0.74, 0.18), RGB(0.16, 0.79, 0.25)]
         let diameter = 12 * scale
         for (index, color) in colors.enumerated() {
             let x = rect.minX + (14 + CGFloat(index) * 20) * scale
-            context.setFillColor(CGColor(colorSpace: space, components: color)!)
+            context.setFillColor(color.cgColor)
             context.fillEllipse(in: CGRect(x: x, y: rect.midY - diameter / 2, width: diameter, height: diameter))
         }
         // A hairline under the bar.
-        context.setFillColor(dark ? CGColor(colorSpace: space, components: [0, 0, 0, 0.5])! : CGColor(colorSpace: space, components: [0, 0, 0, 0.1])!)
+        context.setFillColor(dark ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.5) : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.1))
         context.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(1, scale / 2)))
     }
 
@@ -272,10 +264,6 @@ public enum Beautifier {
         soften.brightness = -0.04
         let extent = CGRect(origin: .zero, size: size)
         guard let output = soften.outputImage?.cropped(to: extent) else { return nil }
-        return CIContext().createCGImage(output, from: extent)
-    }
-
-    private static func cgColor(_ color: RGB, _ space: CGColorSpace) -> CGColor {
-        CGColor(colorSpace: space, components: [color.red, color.green, color.blue, 1])!
+        return CIContext.pixSnap.createCGImage(output, from: extent)
     }
 }

@@ -24,10 +24,8 @@ public enum TranslationOverlay {
 
     public static func render(_ image: CGImage, blocks: [Block]) -> CGImage? {
         let width = image.width, height = image.height
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        guard let context = CGContext.rgba(width: width, height: height),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         context.draw(image, in: canvas)
         // Colors are read from the original, before anything is painted over it.
@@ -41,11 +39,11 @@ public enum TranslationOverlay {
         for (block, color) in zip(blocks, colors) {
             let lineHeight = CGFloat(block.lineHeight) * CGFloat(height)
             let rect = pixelRect(block, width: width, height: height)
-            context.setFillColor(cgColor(color.background, space))
+            context.setFillColor(color.background.cgColor)
             context.addPath(CGPath(roundedRect: rect, cornerWidth: lineHeight * 0.15, cornerHeight: lineHeight * 0.15, transform: nil))
             context.fillPath()
             draw(block.text, in: rect.insetBy(dx: lineHeight * 0.1, dy: 0), lineHeight: lineHeight, bold: block.bold,
-                 color: cgColor(color.text, space), context: context)
+                 color: color.text.cgColor, context: context)
         }
         return context.makeImage()
     }
@@ -86,15 +84,12 @@ public enum TranslationOverlay {
 
     static func attributed(_ text: String, size: CGFloat, bold: Bool, color: CGColor) -> CFAttributedString {
         let font = CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, size, nil) ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
-        let paragraph = [CTParagraphStyleSetting(spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size,
-                                                 value: withUnsafePointer(to: CTLineBreakMode.byWordWrapping) { UnsafeRawPointer($0) })]
-        let style = CTParagraphStyleCreate(paragraph, paragraph.count)
+        // The setting only borrows the pointer, so the style is made while it's still good.
+        let style = withUnsafePointer(to: CTLineBreakMode.byWordWrapping) { mode in
+            CTParagraphStyleCreate([CTParagraphStyleSetting(spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size, value: mode)], 1)
+        }
         let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color, kCTParagraphStyleAttributeName: style]
         return CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)
-    }
-
-    static func cgColor(_ color: RGB, _ space: CGColorSpace) -> CGColor {
-        CGColor(colorSpace: space, components: [color.red, color.green, color.blue, 1])!
     }
 
     /// RGBA pixels with the first row at the bottom, as the context draws them.

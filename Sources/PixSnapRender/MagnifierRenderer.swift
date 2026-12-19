@@ -21,7 +21,7 @@ public enum MagnifierRenderer {
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
                 data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                space: CGColorSpace.pixSnap,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ) else { return false }
             context.draw(single, in: CGRect(x: 0, y: 0, width: 1, height: 1))

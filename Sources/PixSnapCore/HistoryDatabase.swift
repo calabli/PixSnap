@@ -60,6 +60,8 @@ public final class HistoryDatabase {
             handle = nil
             throw HistoryDatabaseError(description: message)
         }
+        // Another copy of PixSnap (a development build, say) may be writing: wait for it a moment.
+        sqlite3_busy_timeout(handle, 2000)
         try execute("PRAGMA journal_mode = WAL")
         try execute("""
             CREATE TABLE IF NOT EXISTS captures (

@@ -41,7 +41,7 @@ final class ShortcutRecorder {
     }
 
     private func handle(_ event: NSEvent) {
-        let modifiers = Self.modifiers(of: event)
+        let modifiers = ShortcutModifiers(event.modifierFlags)
         if event.keyCode == 53, modifiers.isEmpty { // Esc cancels
             cancel()
             return
@@ -68,16 +68,6 @@ final class ShortcutRecorder {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = nil
-    }
-
-    private static func modifiers(of event: NSEvent) -> ShortcutModifiers {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var modifiers: ShortcutModifiers = []
-        if flags.contains(.command) { modifiers.insert(.command) }
-        if flags.contains(.shift) { modifiers.insert(.shift) }
-        if flags.contains(.option) { modifiers.insert(.option) }
-        if flags.contains(.control) { modifiers.insert(.control) }
-        return modifiers
     }
 }
 

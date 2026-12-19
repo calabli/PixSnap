@@ -51,8 +51,7 @@ final class TimelineRecorder {
     }
 
     func save(besideVideo video: URL) {
-        guard let data = try? JSONEncoder().encode(timeline) else { return }
-        try? data.write(to: Self.url(forVideo: video))
+        JSONFile.write(timeline, to: Self.url(forVideo: video))
     }
 
     private func take(_ event: NSEvent) {
@@ -73,19 +72,21 @@ final class TimelineRecorder {
             timeline.moves.append(.init(t: t, x: x, y: y))
         case .keyDown:
             if !event.isARepeat { timeline.typing.append(t) }
-            let flags = event.modifierFlags
-            var modifiers: ShortcutModifiers = []
-            if flags.contains(.control) { modifiers.insert(.control) }
-            if flags.contains(.option) { modifiers.insert(.option) }
-            if flags.contains(.shift) { modifiers.insert(.shift) }
-            if flags.contains(.command) { modifiers.insert(.command) }
-            if let label = Keystroke.label(keyCode: event.keyCode, modifiers: modifiers, characters: event.charactersIgnoringModifiers) {
+            if let label = Keystroke.label(keyCode: event.keyCode, modifiers: ShortcutModifiers(event.modifierFlags), characters: event.charactersIgnoringModifiers) {
                 timeline.keys.append(.init(t: t, label: label))
             }
         default:
             break
         }
     }
+
+    /// Asked on the main thread, so an app that's hung gets a moment to answer, not the usual six
+    /// seconds. Set on the system-wide element, this goes for every element.
+    private static let systemWide: AXUIElement = {
+        let element = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(element, 0.2)
+        return element
+    }()
 
     /// The name of the control at `point` (screen coordinates, bottom-left origin): its title, or
     /// its description when it has none, or a label's text. A text field's value is what was typed
@@ -94,7 +95,7 @@ final class TimelineRecorder {
         guard AXIsProcessTrusted() else { return nil }
         let top = (NSScreen.screens.first?.frame.maxY ?? 0) - point.y
         var element: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(top), &element) == .success,
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(top), &element) == .success,
               var current = element else { return nil }
         // A label inside a button names the button: look a couple of levels up for a title.
         for _ in 0 ..< 3 {

@@ -63,14 +63,14 @@ public enum BigBangText {
         return isSpacedWordCharacter(last) && isSpacedWordCharacter(first)
     }
 
-    /// Latin letters and digits are separated by spaces; CJK characters aren't.
+    /// Latin letters, Hangul and digits are separated by spaces; Chinese and Japanese aren't.
     private static func isSpacedWordCharacter(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.isAlphabetic && !isCJK(scalar) || ("0" ... "9").contains(scalar)
+        scalar.properties.isAlphabetic && !isUnspaced(scalar) || ("0" ... "9").contains(scalar)
     }
 
-    private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
+    private static func isUnspaced(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 0x3040 ... 0x30FF, 0x3400 ... 0x4DBF, 0x4E00 ... 0x9FFF, 0xAC00 ... 0xD7AF, 0xF900 ... 0xFAFF, 0x20000 ... 0x2FA1F: true
+        case 0x3040 ... 0x30FF, 0x3400 ... 0x4DBF, 0x4E00 ... 0x9FFF, 0xF900 ... 0xFAFF, 0x20000 ... 0x2FA1F: true
         default: false
         }
     }

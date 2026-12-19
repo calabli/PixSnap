@@ -11,9 +11,7 @@ public enum GuideRenderer {
     /// `radius` pixels; without a click, just the number in the corner.
     public static func annotate(_ image: CGImage, number: Int, x: Double?, y: Double?, radius: CGFloat) -> CGImage? {
         let width = image.width, height = image.height
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
+        guard let context = CGContext.rgba(width: width, height: height) else { return nil }
         let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         context.draw(image, in: canvas)
         let badgeSize = max(28, radius * 0.9)
@@ -71,9 +69,7 @@ public enum GuideRenderer {
         for step in laid { height += step.headingHeight + 16 + step.size.height + 48 }
         height += margin - 48
 
-        guard let context = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
+        guard let context = CGContext.rgba(width: Int(width), height: Int(height)) else { return nil }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         NSGraphicsContext.saveGraphicsState()

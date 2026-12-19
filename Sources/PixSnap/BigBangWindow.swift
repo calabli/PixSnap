@@ -364,21 +364,33 @@ private final class BigBangBar: NSVisualEffectView {
         return button
     }
 
+    /// What `count` says when there's no note in its place.
+    private var countText = ""
+    /// Goes up with every note, so an earlier one's time running out doesn't end a later one.
+    private var noteNumber = 0
+
     func setSelected(_ selected: Int, of total: Int) {
-        count.stringValue = selected == 0 ? "共 \(total) 个词，点选或拖选" : "已选 \(selected) / \(total)"
+        countText = selected == 0 ? "共 \(total) 个词，点选或拖选" : "已选 \(selected) / \(total)"
+        showCount()
         selectAll.title = selected == total && total > 0 ? "取消全选" : "全选"
     }
 
     /// A short note in place of the count.
     func flash(_ note: String) {
-        let previous = count.stringValue
+        noteNumber += 1
+        let number = noteNumber
         count.stringValue = note
         count.textColor = .systemGreen
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, count.stringValue == note else { return }
-            count.stringValue = previous
-            count.textColor = .secondaryLabelColor
+            guard let self, noteNumber == number else { return }
+            showCount()
         }
+    }
+
+    private func showCount() {
+        noteNumber += 1
+        count.stringValue = countText
+        count.textColor = .secondaryLabelColor
     }
 
     @objc private func selectAllClicked() { onSelectAll?() }

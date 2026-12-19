@@ -121,12 +121,13 @@ final class ScreenCapturer {
     func makeRecorder(for rect: CGRect, on screen: NSScreen, fps: Int, showsCursor: Bool, systemAudio: Bool = false, microphone: Bool = false,
                       microphoneID: String? = nil, hidingNotifications: Bool = false,
                       hiding windowNumbers: [Int]) async throws -> ScreenRecorder {
-        // Fresh, so the windows to hide (just put on screen) are in it.
-        var content = try await freshContent()
+        // Fresh, so the windows to hide (just put on screen) are in it. Those off screen too:
+        // Notification Center's only comes on screen with a banner.
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let wanted = Set(windowNumbers.map(CGWindowID.init))
         if content.windows.filter({ wanted.contains($0.windowID) }).count < wanted.count {
             try await Task.sleep(for: .milliseconds(150))
-            content = try await freshContent()
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         }
         guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else {
             throw CocoaError(.featureUnsupported)

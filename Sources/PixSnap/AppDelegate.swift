@@ -45,108 +45,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if alert.runModal() == .alertFirstButtonReturn { settingsWindow.show() }
         }
 
-        // `PixSnap --edit <image>` opens an image in the annotation editor; `--pin <image>` pins it on screen.
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--edit"), arguments.indices.contains(flag + 1) {
-            coordinator.openEditor(forImageAt: URL(fileURLWithPath: arguments[flag + 1]))
+        benchmark = DevelopmentFlags(coordinator: coordinator, notch: notch, settingsWindow: settingsWindow) { [weak self] action in
+            self?.start(action)
+        }.run()
+    }
+
+    /// Quitting waits for a recording to be finished and kept, and for captures still being
+    /// written to history.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard coordinator.isRecording || HistoryLibrary.shared.isWriting else { return .terminateNow }
+        Task {
+            await coordinator.finishRecordingBeforeQuitting()
+            await HistoryLibrary.shared.finishWriting()
+            NSApp.reply(toApplicationShouldTerminate: true)
         }
-        if let flag = arguments.firstIndex(of: "--pin"), arguments.indices.contains(flag + 1) {
-            coordinator.pinImage(at: URL(fileURLWithPath: arguments[flag + 1]), pinned: arguments.contains("--pinned"))
-        }
-        if arguments.contains("--settings") { settingsWindow.show() }
-        if arguments.contains("--check-update") { Updater.shared.check(userInitiated: true) }
-        // `--guide <video.mp4> [--guide-export <folder>]`: 图文教程 for a recording, optionally exported straight away.
-        if let flag = arguments.firstIndex(of: "--guide"), arguments.indices.contains(flag + 1) {
-            let folder = arguments.firstIndex(of: "--guide-export").flatMap { arguments.indices.contains($0 + 1) ? URL(fileURLWithPath: arguments[$0 + 1], isDirectory: true) : nil }
-            GuideWindow.show(video: URL(fileURLWithPath: arguments[flag + 1]), exportTo: folder)
-        }
-        // `--recording-setup x,y,w,h`: the panel before recording, for that region (global coordinates).
-        if let flag = arguments.firstIndex(of: "--recording-setup"), arguments.indices.contains(flag + 1) {
-            let parts = arguments[flag + 1].split(separator: ",").compactMap { Double($0) }
-            // `--auto-start 秒数`: start, and stop that long into the recording.
-            let auto = arguments.firstIndex(of: "--auto-start").flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
-            if parts.count == 4 { coordinator.setUpRecording(of: CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3]), autoStart: auto) }
-        }
-        // `--studio <video.mp4>`: 精修 for a recording (its timeline beside it, if any).
-        if let flag = arguments.firstIndex(of: "--studio"), arguments.indices.contains(flag + 1) {
-            let export = arguments.firstIndex(of: "--studio-export").flatMap { arguments.indices.contains($0 + 1) ? URL(fileURLWithPath: arguments[$0 + 1]) : nil }
-            // `--studio-preset wechat`, and `--studio-edit 2-4:0,6-10:4` (cut 2–4 s, 6–10 s at 4×).
-            let preset = arguments.firstIndex(of: "--studio-preset").flatMap { arguments.indices.contains($0 + 1) ? ExportPreset(rawValue: arguments[$0 + 1]) : nil }
-            var edit = VideoEdit()
-            if let index = arguments.firstIndex(of: "--studio-edit"), arguments.indices.contains(index + 1) {
-                for item in arguments[index + 1].split(separator: ",") {
-                    let parts = item.split(whereSeparator: { $0 == "-" || $0 == ":" }).compactMap { Double($0) }
-                    if parts.count == 3 { edit.apply(.init(start: parts[0], end: parts[1], speed: parts[2])) }
-                }
-            }
-            StudioWindow.show(video: URL(fileURLWithPath: arguments[flag + 1]), exportTo: export, preset: preset, edit: edit)
-        }
-        // `--translate-newest`: 截图翻译 on the newest capture in history, as its menus do.
-        if arguments.contains("--translate-newest"), let newest = HistoryLibrary.shared.recent(limit: 1).first {
-            coordinator.translateHistoryEntry(newest)
-        }
-        // `--beautify-samples <image> <folder>`: 美化's guess for the image, and every style written to the folder.
-        if let flag = arguments.firstIndex(of: "--beautify-samples"), arguments.indices.contains(flag + 2) {
-            coordinator.writeBeautifySamples(imageAt: URL(fileURLWithPath: arguments[flag + 1]),
-                                             to: URL(fileURLWithPath: arguments[flag + 2], isDirectory: true))
-        }
-        // `--delayed-capture x,y,w,h`: the countdown and capture over that region (global AppKit coordinates).
-        if let flag = arguments.firstIndex(of: "--delayed-capture"), arguments.indices.contains(flag + 1) {
-            let numbers = arguments[flag + 1].split(separator: ",").compactMap { Double($0) }
-            if numbers.count == 4 { coordinator.startDelayedCapture(of: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])) }
-        }
-        // `--record x,y,w,h seconds [out.gif]`: records that region (global AppKit coordinates) for that
-        // long, and exports a GIF too if a path is given.
-        if let flag = arguments.firstIndex(of: "--record"), arguments.indices.contains(flag + 2) {
-            let numbers = arguments[flag + 1].split(separator: ",").compactMap { Double($0) }
-            if numbers.count == 4 {
-                coordinator.startRecording(of: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
-                                           for: Double(arguments[flag + 2]) ?? 3,
-                                           gif: arguments.indices.contains(flag + 3) && arguments[flag + 3].hasSuffix(".gif")
-                                               ? URL(fileURLWithPath: arguments[flag + 3]) : nil)
-            }
-        }
-        // `--capture region|fullScreen|scrolling|delayed|window|recording` starts that capture, as its shortcut would.
-        if let flag = arguments.firstIndex(of: "--capture"), arguments.indices.contains(flag + 1),
-           let action = CaptureAction(rawValue: arguments[flag + 1]) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.start(action) }
-        }
-        // `--clothesline` opens the clothesline; add `--preview` to also preview the newest photo,
-        // `--basket` to open the laundry basket, or `--throw` to throw the newest photo into it.
-        if arguments.contains("--clothesline") {
-            notch.openOnScreenUnderMouse(previewingNewest: arguments.contains("--preview"), openingBasket: arguments.contains("--basket"),
-                                         throwingNewest: arguments.contains("--throw"),
-                                         searching: arguments.firstIndex(of: "--search").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil },
-                                         olderBy: arguments.firstIndex(of: "--older").flatMap { arguments.indices.contains($0 + 1) ? Int(arguments[$0 + 1]) : nil } ?? 0)
-        }
-        if let flag = arguments.firstIndex(of: "--history-add"), arguments.indices.contains(flag + 1) {
-            coordinator.addToHistory(imageAt: URL(fileURLWithPath: arguments[flag + 1]))
-        }
-        // `--scroll-capture x,y,w,h seconds output.png`: a long screenshot of that region (global
-        // AppKit coordinates), finished after `seconds` and written to `output.png`.
-        if let flag = arguments.firstIndex(of: "--scroll-capture"), arguments.indices.contains(flag + 3) {
-            let numbers = arguments[flag + 1].split(separator: ",").compactMap { Double($0) }
-            if numbers.count == 4 {
-                coordinator.startScrollingCapture(in: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]),
-                                                  finishingAfter: Double(arguments[flag + 2]) ?? 5,
-                                                  writingTo: URL(fileURLWithPath: arguments[flag + 3]),
-                                                  autoScrolling: arguments.contains("--auto"))
-            }
-        }
-        if let flag = arguments.firstIndex(of: "--overlay"), arguments.indices.contains(flag + 1) {
-            let selection = arguments.firstIndex(of: "--selection").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-                .map { $0.split(separator: ",").compactMap { Double($0) } }
-                .flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
-            coordinator.showOverlay(forImageAt: URL(fileURLWithPath: arguments[flag + 1]), selecting: selection)
-        }
-        if let flag = arguments.firstIndex(of: "--benchmark-capture") {
-            let runs = arguments.indices.contains(flag + 1) ? Int(arguments[flag + 1]) ?? 10 : 10
-            let output = arguments.firstIndex(of: "--benchmark-output")
-                .flatMap { arguments.indices.contains($0 + 1) ? URL(fileURLWithPath: arguments[$0 + 1]) : nil }
-                ?? FileManager.default.temporaryDirectory.appendingPathComponent("pixsnap-benchmark.txt")
-            benchmark = CaptureBenchmark(coordinator: coordinator, runs: runs, outputURL: output)
-            benchmark?.start()
-        }
+        return .terminateLater
     }
 
     private func setUpStatusItem() {
@@ -194,12 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if shortcut.keyLabel.count == 1 {
                 item.title = action.title
                 item.keyEquivalent = shortcut.keyLabel.lowercased()
-                var mask: NSEvent.ModifierFlags = []
-                if shortcut.modifiers.contains(.command) { mask.insert(.command) }
-                if shortcut.modifiers.contains(.shift) { mask.insert(.shift) }
-                if shortcut.modifiers.contains(.option) { mask.insert(.option) }
-                if shortcut.modifiers.contains(.control) { mask.insert(.control) }
-                item.keyEquivalentModifierMask = mask
+                item.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
             } else {
                 item.title = "\(action.title)（\(shortcut.displayString)）"
                 item.keyEquivalent = ""

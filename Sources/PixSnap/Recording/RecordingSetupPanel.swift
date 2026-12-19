@@ -130,7 +130,7 @@ final class RecordingSetupPanel: NSPanel {
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for view in [header, separator(), microphoneRow, buttons] { view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [header, microphoneRow, buttons] { view.translatesAutoresizingMaskIntoConstraints = false }
         background.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),

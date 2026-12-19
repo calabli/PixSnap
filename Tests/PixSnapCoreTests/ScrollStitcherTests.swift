@@ -98,4 +98,27 @@ final class ScrollStitcherTests: XCTestCase {
         XCTAssertEqual(stitcher.add(frame(content[120 ..< 220])), .full)
         XCTAssertEqual(stitcher.height, 150)
     }
+
+    /// Something playing in the middle of the page isn't scrolling, so what's still around it isn't
+    /// a header and footer.
+    func testAnimationBeforeScrollingIsNotTakenForBands() {
+        let content = page(rows: 300), other = page(rows: 60, seed: 5)
+        let stitcher = ScrollStitcher(width: width, frameHeight: 100)
+        stitcher.add(frame(content[0 ..< 100]))
+        XCTAssertEqual(stitcher.add(frame(content[0 ..< 20] + other + content[80 ..< 100])), .lost)
+        XCTAssertEqual(stitcher.height, 100)
+        XCTAssertEqual(stitcher.add(frame(content[30 ..< 130])), .added(rows: 30))
+        XCTAssertEqual(stitcher.pixels, content[0 ..< 130].flatMap { $0 })
+    }
+
+    /// The same for something small, like a blinking cursor; a real header is still found after it.
+    func testHeaderIsFoundAfterABlinkingCursor() {
+        let content = page(rows: 300), header = page(rows: 10, seed: 7), cursor = page(rows: 3, seed: 5)
+        let stitcher = ScrollStitcher(width: width, frameHeight: 100)
+        stitcher.add(frame(content[0 ..< 90], header: header))
+        XCTAssertEqual(stitcher.add(frame(content[0 ..< 50] + cursor + content[53 ..< 90], header: header)), .moved)
+        XCTAssertEqual(stitcher.add(frame(content[0 ..< 90], header: header)), .moved)
+        XCTAssertEqual(stitcher.add(frame(content[40 ..< 130], header: header)), .added(rows: 40))
+        XCTAssertEqual(stitcher.pixels, (header + content[0 ..< 130]).flatMap { $0 })
+    }
 }

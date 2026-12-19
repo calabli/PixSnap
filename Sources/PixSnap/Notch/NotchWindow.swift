@@ -211,7 +211,6 @@ final class NotchWindow: NSPanel {
         onPick?(entry)
     }
 
-    /// Brings the lines down without a gesture (menu bar item).
     /// Whether the lines are out (or coming down).
     var isOpen: Bool {
         switch phase {
@@ -220,8 +219,10 @@ final class NotchWindow: NSPanel {
         }
     }
 
+    /// Brings the lines down without a gesture (menu bar item).
     func openNow() {
         guard case .collapsed = phase else { return }
+        if !isVisible { orderFrontRegardless() }
         prepareLines()
         open()
     }
@@ -484,6 +485,24 @@ final class NotchWindow: NSPanel {
         setFrame(collapsedFrame, display: true)
         handle.frame = content.bounds
         handle.autoresizingMask = [.width, .height]
+        hideIfTemporary()
+    }
+
+    /// Only here to show the lines: with the pull-down turned off there's no handle to leave on screen.
+    var isTemporary = false
+    /// A drag's source view has to stay on screen until it's over.
+    private var isDraggingOut = false
+
+    private func hideIfTemporary() {
+        if isTemporary, !isDraggingOut, case .collapsed = phase { orderOut(nil) }
+    }
+
+    /// Takes the window away for good, with everything it opened.
+    func tearDown() {
+        stopWatchingOutsideClicks()
+        searchWork?.cancel()
+        preview.dismiss(animated: false)
+        orderOut(nil)
     }
 
     // MARK: Copying text
@@ -596,19 +615,15 @@ final class NotchWindow: NSPanel {
     /// The window's `ignoresMouseEvents` is never touched: setting it back to false makes AppKit
     /// stop letting clicks through the transparent parts, and this window covers the screen.
     private func dragOut(_ entry: HistoryEntry, from view: NSView, frame: CGRect, image: NSImage, event: NSEvent) {
-        let ended: (Bool) -> Void = { [weak self] taken in
+        isDraggingOut = true
+        let started = CaptureDrag.begin(entry, image: image, from: frame, in: view, event: event) { [weak self] taken in
             guard let self else { return }
+            isDraggingOut = false
             preview.endDragOut()
             if !taken { openNow() }
+            hideIfTemporary()
         }
-        if entry.isRecording {
-            guard let video = HistoryLibrary.shared.videoURL(for: entry) else { return }
-            CaptureDrag.begin(file: video, image: image, from: frame, in: view, event: event, ended: ended)
-        } else {
-            guard let capture = HistoryLibrary.shared.loadCapture(entry) else { return }
-            CaptureDrag.begin(capture, image: image, from: frame, in: view, event: event, ended: ended)
-        }
-        collapse()
+        if started { collapse() } else { NSSound.beep() }
     }
 
     // MARK: Favorites

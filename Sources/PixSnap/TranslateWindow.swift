@@ -3,7 +3,7 @@ import NaturalLanguage
 import PixSnapCore
 import PixSnapRender
 import SwiftUI
-import Translation
+@preconcurrency import Translation
 
 /// 截图翻译: the screenshot's text read and translated on this Mac (Apple's own translation; the
 /// first time a language is used, macOS asks to download it), each paragraph's translation
@@ -187,7 +187,7 @@ final class TranslateWindow: NSPanel {
         }
         status.stringValue = "正在翻译：\(Self.name(of: source)) → \(target.title)…"
         let texts = paragraphs.map(\.text)
-        if CommandLine.arguments.contains("--fake-translation") {
+        if LaunchArguments.current.contains("--fake-translation") {
             // Lets the layout be seen without downloading languages.
             finish(texts.map { "〔译〕" + $0 })
             return
@@ -198,10 +198,12 @@ final class TranslateWindow: NSPanel {
         }
         let configuration = TranslationSession.Configuration(source: source.map { Locale.Language(identifier: $0) },
                                                              target: Locale.Language(identifier: target.rawValue))
-        let host = NSHostingView(rootView: TranslationRunner(configuration: configuration, texts: texts) { [weak self] result in
+        let host = NSHostingView(rootView: TranslationRunner(configuration: configuration, texts: texts) { [weak self, target] result in
+            // Another language was picked while this was being translated.
+            guard let self, self.target == target else { return }
             switch result {
-            case .success(let translated): self?.finish(translated)
-            case .failure(let error): self?.status.stringValue = "没能翻译：\(error.localizedDescription)"
+            case .success(let translated): finish(translated)
+            case .failure(let error): status.stringValue = "没能翻译：\(error.localizedDescription)"
             }
         })
         host.frame = runner.bounds
@@ -261,8 +263,14 @@ final class TranslateWindow: NSPanel {
     @objc private func saveImage() {
         guard let result else { return }
         ImageExporter.saveAsking(result) { [weak self] outcome in
-            if case .success(let url) = outcome {
+            switch outcome {
+            case .success(let url):
                 self?.status.stringValue = "已保存到“\(url.deletingLastPathComponent().lastPathComponent)”"
+            case .failure(let error):
+                NSLog("PixSnap could not save a translation: \(error)")
+                self?.status.stringValue = "保存失败"
+            case nil:
+                break
             }
         }
     }
@@ -286,7 +294,8 @@ private struct TranslationRunner: View {
 
     var body: some View {
         Color.clear.translationTask(configuration) { session in
-            let requests = texts.enumerated().map { TranslationSession.Request(sourceText: $1, clientIdentifier: String($0)) }
+            // Only used for this one call.
+            nonisolated(unsafe) let requests = texts.enumerated().map { TranslationSession.Request(sourceText: $1, clientIdentifier: String($0)) }
             do {
                 let responses = try await session.translations(from: requests)
                 var translated = texts

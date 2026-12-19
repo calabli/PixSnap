@@ -31,6 +31,8 @@ final class ScrollCaptureSession {
     /// Scrolling by itself, and how many steps in a row brought nothing new.
     private var isAutoScrolling = false
     private var stalledSteps = 0
+    /// How many steps in a row it couldn't tell where the content had got to.
+    private var lostSteps = 0
     /// Shown instead of the usual hint once scrolling by itself has reached the end, until
     /// something new comes into view.
     private var endMessage: String?
@@ -61,8 +63,10 @@ final class ScrollCaptureSession {
         controls.makeKeyAndOrderFront(nil)
         escapeKey.onPress = { [weak self] in self?.cancel() }
         returnKey.onPress = { [weak self] in self?.finish() }
-        if !escapeKey.register(Shortcut(keyCode: 53, modifiers: [], keyLabel: "Esc"))
-            || !returnKey.register(Shortcut(keyCode: 36, modifiers: [], keyLabel: "↩")) {
+        // Both, even when the first is taken.
+        let registered = [escapeKey.register(Shortcut(keyCode: 53, modifiers: [], keyLabel: "Esc")),
+                          returnKey.register(Shortcut(keyCode: 36, modifiers: [], keyLabel: "↩"))]
+        if registered.contains(false) {
             NSLog("PixSnap long screenshot: Esc or Return is taken by another app; use the buttons")
         }
         Task { await run() }
@@ -103,6 +107,7 @@ final class ScrollCaptureSession {
         endMessage = nil
         isAutoScrolling = true
         stalledSteps = 0
+        lostSteps = 0
         controls.isAutoScrolling = true
     }
 
@@ -117,12 +122,18 @@ final class ScrollCaptureSession {
 
     /// After each capture: on to the next step, or stop when the end is reached or something's off.
     private func autoStep(after outcome: ScrollStitcher.Outcome?) {
+        if outcome != .lost { lostSteps = 0 }
         switch outcome {
         case .added, .started:
             stalledSteps = 0
         case .full:
             return stopAutoScroll(saying: nil)
         case .lost:
+            lostSteps += 1
+            // Backing up hasn't helped: the content itself has changed (a video, an ad loading).
+            guard lostSteps < 6 else {
+                return stopAutoScroll(saying: "接不上了，已停止自动滚动。可以自己往回滚一点再继续，或按回车完成")
+            }
             // Back up a little so the next frame overlaps what's taken, then carry on more gently.
             Self.scroll(by: -step / 2, at: regionCenter)
             return

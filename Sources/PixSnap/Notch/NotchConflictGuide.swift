@@ -21,17 +21,14 @@ final class NotchConflictGuide {
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
             // Give it a moment to put itself in the notch first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { self?.check() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in MainActor.assumeIsolated { self?.check() } }
         }
     }
 
     /// The notch apps running now (and `--pretend-notch-app <name>`, for testing).
     static var running: [String] {
         var apps = NSWorkspace.shared.runningApplications.map { (bundleID: $0.bundleIdentifier, name: $0.localizedName) }
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--pretend-notch-app"), arguments.indices.contains(flag + 1) {
-            apps.append((bundleID: nil, name: arguments[flag + 1]))
-        }
+        if let name = LaunchArguments.current.value(after: "--pretend-notch-app") { apps.append((bundleID: nil, name: name)) }
         return NotchConflict.conflicting(in: apps)
     }
 

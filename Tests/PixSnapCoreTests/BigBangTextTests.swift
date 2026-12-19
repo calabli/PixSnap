@@ -45,4 +45,9 @@ final class BigBangTextTests: XCTestCase {
         // skipping lines always breaks.
         XCTAssertEqual(BigBangText.join(pieces), "first\nsecond中文接着\nfar")
     }
+
+    func testKoreanWordsKeepTheirSpaces() {
+        let words = ["오늘", "날씨"].map { BigBangText.Piece(text: $0, isWord: true, line: 0) }
+        XCTAssertEqual(BigBangText.join(words), "오늘 날씨")
+    }
 }

@@ -22,7 +22,7 @@ final class NotchController {
 
     /// Shows the handles when the setting is on, removes them when it's off.
     func rebuild() {
-        windows.forEach { $0.orderOut(nil) }
+        windows.forEach { $0.tearDown() }
         windows = []
         let settings = AppSettings.shared
         guard settings.pullsHistoryFromNotch else { return }
@@ -39,14 +39,30 @@ final class NotchController {
                                            size: settings.notchHandleSize, isNotch: notch != nil)
                 : NotchGeometry.besideRect(notch: notch, screenFrame: screen.frame, size: settings.notchHandleSize,
                                            position: settings.notchHandlePosition)
-            let window = NotchWindow(handle: handle, screenFrame: screen.frame, menuBarHeight: Self.menuBarHeight(on: screen))
-            window.hidesHandle = settings.hidesNotchHandle
-            window.loadDays = { Self.days(matching: $0) }
-            window.onPick = { [weak self] entry in self?.onPick(entry) }
-            window.onTranslate = { [weak self] entry in self?.onTranslate(entry) }
-            window.orderFrontRegardless()
-            windows.append(window)
+            addWindow(handle: handle, on: screen).hidesHandle = settings.hidesNotchHandle
         }
+    }
+
+    @discardableResult
+    private func addWindow(handle: CGRect, on screen: NSScreen) -> NotchWindow {
+        let window = NotchWindow(handle: handle, screenFrame: screen.frame, menuBarHeight: Self.menuBarHeight(on: screen))
+        window.loadDays = { Self.days(matching: $0) }
+        window.onPick = { [weak self] entry in self?.onPick(entry) }
+        window.onTranslate = { [weak self] entry in self?.onTranslate(entry) }
+        window.orderFrontRegardless()
+        windows.append(window)
+        return window
+    }
+
+    /// The window on the screen under the cursor. With the handles turned off, one that only shows
+    /// while the lines are out.
+    private func windowUnderMouse() -> NotchWindow? {
+        let mouse = NSEvent.mouseLocation
+        if let window = windows.first(where: { ScreenGeometry.screen($0.screenFrame, containsMouse: mouse) }) { return window }
+        guard !AppSettings.shared.pullsHistoryFromNotch, let screen = NSScreen.underMouse else { return windows.first }
+        let window = addWindow(handle: NotchGeometry.standInRect(screenFrame: screen.frame, height: 1), on: screen)
+        window.isTemporary = true
+        return window
     }
 
     /// The shortcut: puts the clothesline away if it's out, otherwise opens it under the cursor.
@@ -61,27 +77,13 @@ final class NotchController {
     /// Opens the clothesline on the screen under the cursor, without a gesture.
     func openOnScreenUnderMouse(previewingNewest: Bool = false, openingBasket: Bool = false, throwingNewest: Bool = false,
                                 searching: String? = nil, olderBy ropes: Int = 0) {
-        let mouse = NSEvent.mouseLocation
-        let screenWindow = windows.first { ScreenGeometry.screen($0.screenFrame, containsMouse: mouse) } ?? windows.first
-        if let screenWindow {
-            screenWindow.openNow()
-            if previewingNewest { screenWindow.previewNewest() }
-            if openingBasket { screenWindow.openBasket() }
-            if throwingNewest { screenWindow.throwNewest() }
-            if let searching { screenWindow.searchNow(searching) }
-            if ropes > 0 { screenWindow.pageNow(by: ropes) }
-        } else {
-            // The handles are turned off: open a temporary one on this screen.
-            guard let screen = NSScreen.underMouse else { return }
-            let window = NotchWindow(handle: NotchGeometry.standInRect(screenFrame: screen.frame, height: 1),
-                                     screenFrame: screen.frame, menuBarHeight: Self.menuBarHeight(on: screen))
-            window.loadDays = { Self.days(matching: $0) }
-            window.onPick = { [weak self] entry in self?.onPick(entry) }
-            window.onTranslate = { [weak self] entry in self?.onTranslate(entry) }
-            window.orderFrontRegardless()
-            windows.append(window)
-            window.openNow()
-        }
+        guard let window = windowUnderMouse() else { return }
+        window.openNow()
+        if previewingNewest { window.previewNewest() }
+        if openingBasket { window.openBasket() }
+        if throwingNewest { window.throwNewest() }
+        if let searching { window.searchNow(searching) }
+        if ropes > 0 { window.pageNow(by: ropes) }
     }
 
     /// 0 on screens that don't show the menu bar.

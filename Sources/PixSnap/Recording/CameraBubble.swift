@@ -8,6 +8,7 @@ import AppKit
 final class CameraBubble: NSPanel {
     private let capture = CaptureSession()
     private let preview: AVCaptureVideoPreviewLayer
+    private var isClosed = false
 
     /// In the bottom-right corner of `region`, smaller for small regions.
     init(in region: CGRect) {
@@ -37,14 +38,11 @@ final class CameraBubble: NSPanel {
         contentView = content
     }
 
-    /// Asks for the camera the first time; false when it's not allowed or there's none.
+    /// Asks for the camera the first time; false when it's not allowed or there's none. Closed
+    /// meanwhile, it stays off, with nothing to say about it.
     func start() async -> Bool {
-        let allowed: Bool
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: allowed = true
-        case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
-        default: allowed = false
-        }
+        let allowed = await AVCaptureDevice.isAllowed(for: .video)
+        guard !isClosed else { return true }
         guard allowed, let camera = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: camera),
               capture.session.canAddInput(input) else { return false }
         capture.session.addInput(input)
@@ -53,13 +51,26 @@ final class CameraBubble: NSPanel {
             connection.isVideoMirrored = true
         }
         orderFrontRegardless()
+        // Stopping goes to the same queue, so closing it from here on still turns the camera off.
         await capture.run()
         return true
     }
 
     override func close() {
+        isClosed = true
         capture.stop()
         super.close()
+    }
+}
+
+extension AVCaptureDevice {
+    /// Whether PixSnap may use the camera or microphone, asking the first time.
+    fileprivate static func isAllowed(for type: AVMediaType) async -> Bool {
+        switch authorizationStatus(for: type) {
+        case .authorized: true
+        case .notDetermined: await requestAccess(for: type)
+        default: false
+        }
     }
 }
 
@@ -90,6 +101,8 @@ final class MicrophoneMeter {
     private let output = AVCaptureAudioDataOutput()
     private let sink = Sink()
     private var timer: Timer?
+    /// Goes up with every start and stop, so a start that waited knows it's been overtaken.
+    private var generation = 0
 
     /// The microphones there are: (unique ID, name).
     static var microphones: [(id: String, name: String)] {
@@ -97,15 +110,13 @@ final class MicrophoneMeter {
             .devices.map { ($0.uniqueID, $0.localizedName) }
     }
 
-    /// Listens to the microphone `id` (the default when nil), asking for it the first time.
+    /// Listens to the microphone `id` (the default when nil), asking for it the first time; false
+    /// when it's not allowed or there's none. Stopped or started again meanwhile, this one gives way.
     func start(microphone id: String?) async -> Bool {
         stop()
-        let allowed: Bool
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: allowed = true
-        case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .audio)
-        default: allowed = false
-        }
+        let mine = generation
+        let allowed = await AVCaptureDevice.isAllowed(for: .audio)
+        guard mine == generation else { return true }
         guard allowed, let device = id.flatMap({ AVCaptureDevice(uniqueID: $0) }) ?? AVCaptureDevice.default(for: .audio),
               let input = try? AVCaptureDeviceInput(device: device) else { return false }
         let session = capture.session
@@ -118,6 +129,7 @@ final class MicrophoneMeter {
         }
         session.commitConfiguration()
         await capture.run()
+        guard mine == generation else { return true }
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
@@ -125,6 +137,7 @@ final class MicrophoneMeter {
     }
 
     func stop() {
+        generation += 1
         timer?.invalidate()
         timer = nil
         capture.stop()

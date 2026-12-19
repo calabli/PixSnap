@@ -7,7 +7,8 @@ import PixSnapCore
 /// shortcuts can be shown in the recording (Settings › 录屏).
 @MainActor
 final class RecordingSession {
-    /// The finished file and its length, or nil if it was cancelled or nothing was recorded.
+    /// Called once, with the finished file and its length, or nil if it was cancelled or nothing
+    /// was recorded.
     var onFinish: ((URL, Double)?) -> Void = { _ in }
 
     let region: CGRect
@@ -15,6 +16,7 @@ final class RecordingSession {
     private let outline: RegionFrameWindow
     private let controls: RecordingControlsPanel
     private let inputs: InputOverlayWindow?
+    /// Set once it's recording; getting there takes a moment.
     private var recorder: ScreenRecorder?
     /// The clicks, keys and marks, saved beside the video for zooming and the guide afterwards.
     private var timeline: TimelineRecorder?
@@ -64,8 +66,19 @@ final class RecordingSession {
                                                                         microphoneID: settings.microphoneID,
                                                                         hidingNotifications: settings.hidesNotificationsInRecordings,
                                                                         hiding: [outline.windowNumber, controls.windowNumber])
+            // Cancelled while it was getting ready.
+            guard !isEnding else { return }
+            recorder.onInterrupted = { [weak self] in
+                DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.stop() } }
+            }
+            do {
+                try await recorder.start()
+            } catch {
+                await recorder.cancel()
+                throw error
+            }
+            guard !isEnding else { return await recorder.cancel() }
             self.recorder = recorder
-            try await recorder.start()
             started = Date()
             inputs?.start()
             let timeline = TimelineRecorder(region: region, recorder: recorder)
@@ -79,6 +92,8 @@ final class RecordingSession {
             tick()
         } catch {
             NSLog("PixSnap could not start recording: \(error)")
+            guard !isEnding else { return }
+            isEnding = true
             close()
             NSSound.beep()
             onFinish(nil)
@@ -112,8 +127,10 @@ final class RecordingSession {
         controls.flashMark()
     }
 
+    /// Finishes and hands over the recording; one that hasn't got going yet is cancelled.
     func stop() {
-        guard !isEnding, let recorder else { return }
+        guard !isEnding else { return }
+        guard let recorder else { return cancel() }
         isEnding = true
         controls.isFinishing = true
         timeline?.stop()
@@ -325,8 +342,8 @@ private final class InputOverlayWindow: NSPanel {
     func start() {
         if showsClicks {
             let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: clicks) { _ in
-                MainActor.assumeIsolated { self.ring(at: NSEvent.mouseLocation) }
+            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
+                MainActor.assumeIsolated { self?.ring(at: NSEvent.mouseLocation) }
             } as Any)
             monitors.append(NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
                 self?.ring(at: NSEvent.mouseLocation)
@@ -334,8 +351,8 @@ private final class InputOverlayWindow: NSPanel {
             } as Any)
         }
         if showsKeys {
-            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-                MainActor.assumeIsolated { self.show(event) }
+            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.show(event) }
             } as Any)
             monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 self?.show(event)
@@ -378,13 +395,7 @@ private final class InputOverlayWindow: NSPanel {
     }
 
     private func show(_ event: NSEvent) {
-        let flags = event.modifierFlags
-        var modifiers: ShortcutModifiers = []
-        if flags.contains(.control) { modifiers.insert(.control) }
-        if flags.contains(.option) { modifiers.insert(.option) }
-        if flags.contains(.shift) { modifiers.insert(.shift) }
-        if flags.contains(.command) { modifiers.insert(.command) }
-        guard let label = Keystroke.label(keyCode: event.keyCode, modifiers: modifiers, characters: event.charactersIgnoringModifiers),
+        guard let label = Keystroke.label(keyCode: event.keyCode, modifiers: ShortcutModifiers(event.modifierFlags), characters: event.charactersIgnoringModifiers),
               let content = contentView else { return }
         keyLabel.stringValue = label
         keyLabel.sizeToFit()

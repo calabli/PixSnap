@@ -700,7 +700,6 @@ private final class PhotoView: NSView {
 /// A photo peg: two long prongs held by a metal spring. The rope runs through the notch in its
 /// upper part (the layer's anchor point, so it sits on the rope and turns around it) and the jaws
 /// below pinch the photo. Plain ones are plastic; favorites get a sturdier wooden one.
-@MainActor
 private final class ClipLayer: CALayer {
     /// How far the largest clip reaches above and below the rope.
     static let largestAboveRope: CGFloat = 9
@@ -726,6 +725,7 @@ private final class ClipLayer: CALayer {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// Parts the prongs a little (or, for wood, hardly at all).
+    @MainActor
     func setAjar(_ ajar: Bool, barely: Bool = false) {
         let current = presentation()?.value(forKeyPath: "transform.rotation.z") as? CGFloat ?? 0
         let target: CGFloat = ajar ? (barely ? -0.05 : -0.2) : 0

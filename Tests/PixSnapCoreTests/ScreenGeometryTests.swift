@@ -50,4 +50,25 @@ final class ScreenGeometryTests: XCTestCase {
         XCTAssertEqual(ScreenGeometry.centered(CGSize(width: 400, height: 300), in: monitor),
                        CGRect(x: 577, y: 1964, width: 400, height: 300))
     }
+
+    func testFittedShrinksButNeverEnlarges() {
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let margins = CGSize(width: 100, height: 100)
+        XCTAssertEqual(ScreenGeometry.fitted(CGSize(width: 300, height: 200), in: screen, margins: margins), CGSize(width: 300, height: 200))
+        XCTAssertEqual(ScreenGeometry.fitted(CGSize(width: 1800, height: 700), in: screen, margins: margins), CGSize(width: 900, height: 350))
+        XCTAssertEqual(ScreenGeometry.fitted(CGSize(width: 300, height: 200), in: screen, margins: margins, maximumScale: 0.5), CGSize(width: 150, height: 100))
+        // A very long screenshot still has some width.
+        XCTAssertEqual(ScreenGeometry.fitted(CGSize(width: 10, height: 70_000), in: screen, margins: margins).width, 1)
+    }
+
+    func testFloatingFrameStaysOnScreenWithRoomForTheBar() {
+        let visible = CGRect(x: -1000, y: 100, width: 1000, height: 800)
+        let size = CGSize(width: 200, height: 100)
+        XCTAssertEqual(ScreenGeometry.floatingFrame(for: size, around: CGPoint(x: -500, y: 500), in: visible), CGRect(x: -600, y: 450, width: 200, height: 100))
+        XCTAssertEqual(ScreenGeometry.floatingFrame(for: size, around: CGPoint(x: -1000, y: 0), in: visible), CGRect(x: -990, y: 150, width: 200, height: 100))
+        XCTAssertEqual(ScreenGeometry.floatingFrame(for: size, around: CGPoint(x: 0, y: 2000), in: visible), CGRect(x: -210, y: 790, width: 200, height: 100))
+        // Hanging from its region's top, or the screen's when that's higher.
+        XCTAssertEqual(ScreenGeometry.floatingFrame(for: size, centerX: -500, top: 700, in: visible), CGRect(x: -600, y: 600, width: 200, height: 100))
+        XCTAssertEqual(ScreenGeometry.floatingFrame(for: size, centerX: -500, top: 2000, in: visible).maxY, 890)
+    }
 }

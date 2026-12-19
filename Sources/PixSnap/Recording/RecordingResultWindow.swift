@@ -214,14 +214,13 @@ final class RecordingResultWindow: NSPanel {
     private static func trimTimeline(besideVideo video: URL, to range: CMTimeRange) {
         // 精修's cuts and mosaics too.
         let projectURL = StudioWindow.projectURL(forVideo: video)
-        if let data = try? Data(contentsOf: projectURL), let project = try? JSONDecoder().decode(StudioProject.self, from: data),
-           let trimmed = try? JSONEncoder().encode(project.trimmed(from: range.start.seconds, to: range.end.seconds)) {
-            try? trimmed.write(to: projectURL)
+        if let project = JSONFile.read(StudioProject.self, from: projectURL) {
+            JSONFile.write(project.trimmed(from: range.start.seconds, to: range.end.seconds), to: projectURL)
         }
         let url = TimelineRecorder.url(forVideo: video)
-        guard let data = try? Data(contentsOf: url), let timeline = try? JSONDecoder().decode(RecordingTimeline.self, from: data),
-              let trimmed = try? JSONEncoder().encode(timeline.trimmed(from: range.start.seconds, to: range.end.seconds)) else { return }
-        try? trimmed.write(to: url)
+        if let timeline = JSONFile.read(RecordingTimeline.self, from: url) {
+            JSONFile.write(timeline.trimmed(from: range.start.seconds, to: range.end.seconds), to: url)
+        }
     }
 
     private static func export(_ video: URL, range: CMTimeRange) async throws -> URL {
@@ -262,16 +261,10 @@ final class RecordingResultWindow: NSPanel {
 
     // MARK: Saving
 
-    /// "PixSnap 录屏 2026-10-28 14.03.12"
-    private var baseName: String {
-        CaptureFileNamer.baseName(for: recordedAt).replacingOccurrences(of: "PixSnap ", with: "PixSnap 录屏 ")
-    }
-
     @objc private func saveVideo() {
         chooseDestination(type: .mpeg4Movie, extension: "mp4") { [weak self] url in
-            guard let self else { return }
-            try? FileManager.default.removeItem(at: url)
-            try FileManager.default.copyItem(at: video, to: url)
+            guard let video = self?.video else { return }
+            try await FileManager.default.replaceFile(at: url) { try FileManager.default.copyItem(at: video, to: $0) }
         }
     }
 
@@ -301,7 +294,7 @@ final class RecordingResultWindow: NSPanel {
         }
         guard settings.asksWhereToSave else {
             try? FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
-            finish(Self.unique(settings.saveFolder.appendingPathComponent("\(baseName).\(ext)")))
+            finish(CaptureFileNamer.uniqueURL(in: settings.saveFolder, for: recordedAt, label: CaptureFileNamer.recordingLabel, pathExtension: ext))
             return
         }
         let panel = NSSavePanel()
@@ -310,7 +303,7 @@ final class RecordingResultWindow: NSPanel {
         panel.allowedContentTypes = [type]
         panel.canCreateDirectories = true
         panel.directoryURL = settings.saveFolder
-        panel.nameFieldStringValue = "\(baseName).\(ext)"
+        panel.nameFieldStringValue = "\(CaptureFileNamer.baseName(for: recordedAt, label: CaptureFileNamer.recordingLabel)).\(ext)"
         panel.level = .modalPanel
         NSApp.activate()
         panel.begin { response in
@@ -320,17 +313,6 @@ final class RecordingResultWindow: NSPanel {
                 finish(url)
             }
         }
-    }
-
-    /// Adds " (2)", " (3)"… when the name is taken.
-    private static func unique(_ url: URL) -> URL {
-        let folder = url.deletingLastPathComponent(), stem = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
-        var candidate = url, counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent("\(stem) (\(counter)).\(ext)")
-            counter += 1
-        }
-        return candidate
     }
 
     @objc private func closeClicked() { close() }

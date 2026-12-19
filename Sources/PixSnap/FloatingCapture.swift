@@ -230,13 +230,15 @@ final class FloatingCaptureWindow: NSPanel {
 
     private func refreshFavorite() {
         bar.setFavorite(isFavorite)
+        // Its menu says 收藏 or 取消收藏.
+        if isPinned { canvas.menu = pinnedMenu() }
     }
 
     private func toggleFavorite() {
         guard let historyID else { return }
         let favorite = !isFavorite
         HistoryLibrary.shared.setFavorite(favorite, id: historyID)
-        bar.setFavorite(favorite)
+        refreshFavorite()
         feedback.show(favorite ? "已收藏，不会被自动清理" : "已取消收藏")
     }
 
@@ -451,9 +453,10 @@ final class FloatingCaptureWindow: NSPanel {
     /// Opens 截图翻译 without a click (`--pin … --translate`).
     func translateNow() { translate() }
 
-    /// Opens 美化 without a click (`--pin … --beautify`).
+    /// Opens the AirDrop picker without a click (`--pin … --airdrop`).
     func airDropNow() { airDrop() }
 
+    /// Opens 美化 without a click (`--pin … --beautify`).
     func beautifyNow() { beautify() }
 
     /// Bursts without a click (`--pin … --bigbang`).
@@ -700,15 +703,14 @@ private final class ActionBar: NSVisualEffectView {
         return button
     }
 
-    private static var deleteTip: String?
+    private static let deleteTip = "删除：从截图历史里永久删除，不进洗衣篮（点两下确认）"
 
     func setSelectsText(_ on: Bool) {
         selectsText = on
     }
 
     private func deleteButtonView() -> NSButton {
-        deleteButton = button("删除", symbol: "trash", tip: "从截图历史里永久删除，不进洗衣篮（点两下确认）", action: #selector(deleteClicked))
-        Self.deleteTip = deleteButton.toolTip
+        deleteButton = button("删除", symbol: "trash", tip: Self.deleteTip, action: #selector(deleteClicked))
         return deleteButton
     }
 

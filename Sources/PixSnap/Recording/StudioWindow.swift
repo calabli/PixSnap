@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import AVKit
 import AppKit
 import PixSnapCore
@@ -112,7 +112,7 @@ final class StudioWindow: NSWindow {
     private init(video: URL) {
         self.video = video
         asset = AVURLAsset(url: video)
-        timeline = (try? Data(contentsOf: TimelineRecorder.url(forVideo: video))).flatMap { try? JSONDecoder().decode(RecordingTimeline.self, from: $0) }
+        timeline = JSONFile.read(RecordingTimeline.self, from: TimelineRecorder.url(forVideo: video))
         style = Self.savedStyle()
         super.init(contentRect: CGRect(x: 0, y: 0, width: 1180, height: 760), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                    backing: .buffered, defer: false)
@@ -124,12 +124,16 @@ final class StudioWindow: NSWindow {
         showStyle()
     }
 
+    private var isClosed = false
+
     override func close() {
+        isClosed = true
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         statusObserver = nil
         composing?.cancel()
+        pendingCompose?.cancel()
         super.close()
         Self.open.removeAll { $0 === self }
     }
@@ -400,18 +404,23 @@ final class StudioWindow: NSWindow {
                 if let timeline, timeline.width > 0 { pixelsPerPoint = max(1, size.width / timeline.width) }
             }
             duration = (try? await asset.load(.duration).seconds) ?? 0
+            guard !isClosed else { return }
             track.duration = max(duration, 0.1)
             track.edit = edit
             selected(nil)
-            timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { time in
-                MainActor.assumeIsolated { self.showPlayhead(time.seconds) }
-            }
-            // Boxes show when it stops, however it stopped.
-            statusObserver = player.observe(\.timeControlStatus) { _, _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.updateOverlay() } }
-            }
+            observePlayer()
             rebuild(at: 0)
             player.play()
+        }
+    }
+
+    private func observePlayer() {
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.showPlayhead(time.seconds) }
+        }
+        // Boxes show when it stops, however it stopped.
+        statusObserver = player.observe(\.timeControlStatus) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.updateOverlay() } }
         }
     }
 
@@ -436,7 +445,7 @@ final class StudioWindow: NSWindow {
             await applyKeyNoise()
             await applyFinish()
             await player.seek(to: CMTime(seconds: playTime(for: t), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-            if wasPlaying { player.play() }
+            if wasPlaying, !Task.isCancelled { player.play() }
         }
     }
 
@@ -640,7 +649,7 @@ final class StudioWindow: NSWindow {
 
     /// What was done last time; `--studio-edit`'s edit, if any, in place of the cuts.
     private func restoreProject(overriding override: VideoEdit) {
-        let saved = (try? Data(contentsOf: Self.projectURL(forVideo: video))).flatMap { try? JSONDecoder().decode(StudioProject.self, from: $0) }
+        let saved = JSONFile.read(StudioProject.self, from: Self.projectURL(forVideo: video))
         edit = override.changes.isEmpty ? VideoEdit(changes: saved?.changes ?? []) : override
         disabledClicks = Set(saved?.disabledClicks ?? [])
         mosaics = saved?.mosaics ?? []
@@ -652,8 +661,8 @@ final class StudioWindow: NSWindow {
         let url = Self.projectURL(forVideo: video)
         if project.isEmpty {
             try? FileManager.default.removeItem(at: url)
-        } else if let data = try? JSONEncoder().encode(project) {
-            try? data.write(to: url, options: .atomic)
+        } else {
+            JSONFile.write(project, to: url)
         }
     }
 
@@ -701,14 +710,14 @@ final class StudioWindow: NSWindow {
                 let composition = try await StudioMedia.composition(for: edited, style: style, plan: plan, scale: scale, videoSize: size,
                                                                     timeline: timeline, mosaics: mosaics, outputSize: settings.size)
                 let target = preset == .gif ? FileManager.default.temporaryDirectory.appendingPathComponent("PixSnap-\(UUID().uuidString).mp4") : url
-                let audioMix = await StudioMedia.keyNoiseMix(for: edited, typing: typing)
+                // Made for this export and never changed after.
+                nonisolated(unsafe) let audioMix = await StudioMedia.keyNoiseMix(for: edited, typing: typing)
                 try await StudioMedia.write(edited, composition: composition, audioMix: audioMix, bitRate: settings.bitRate, to: target) { fraction in
                     Task { @MainActor in self.status.stringValue = String(format: "正在导出… %d%%", Int(fraction * 100)) }
                 }
                 if preset == .gif {
                     status.stringValue = "正在做 GIF…"
                     defer { try? FileManager.default.removeItem(at: target) }
-                    try? FileManager.default.removeItem(at: url)
                     try await GIFExporter.export(target, duration: length, to: url)
                 }
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

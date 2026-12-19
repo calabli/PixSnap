@@ -1,4 +1,5 @@
 import AppKit
+import PixSnapCore
 
 /// Drags a capture out to other apps as a PNG file (a recording as its MP4): chat apps, mail, Finder, design tools all take
 /// a file URL, and the PNG data rides along for apps that only take images. The picture under the
@@ -7,6 +8,22 @@ import AppKit
 enum CaptureDrag {
     /// The longest side of the picture that follows the mouse.
     private static let maximumDragSide: CGFloat = 220
+
+    /// Drags a capture or recording from history. Returns false, having called `ended`, when its
+    /// file can't be had.
+    static func begin(_ entry: HistoryEntry, image: NSImage, from frame: CGRect, in view: NSView, event: NSEvent,
+                      ended: @escaping (Bool) -> Void) -> Bool {
+        let library = HistoryLibrary.shared
+        if entry.isRecording, let video = library.videoURL(for: entry) {
+            begin(file: video, image: image, from: frame, in: view, event: event, ended: ended)
+        } else if !entry.isRecording, let capture = library.loadCapture(entry) {
+            begin(capture, image: image, from: frame, in: view, event: event, ended: ended)
+        } else {
+            ended(false)
+            return false
+        }
+        return true
+    }
 
     /// Starts dragging `capture` from `view`. `frame` is where its picture is now, in `view`'s
     /// coordinates, and `image` what it looks like there. `ended` is called when the drag is over,
@@ -18,7 +35,7 @@ enum CaptureDrag {
             url = try ImageExporter.temporaryFile(for: capture)
         } catch {
             NSLog("PixSnap could not prepare a capture for dragging: \(error)")
-            return
+            return ended(false)
         }
         begin(file: url, png: try? Data(contentsOf: url), image: image, from: frame, in: view, event: event, ended: ended)
     }
@@ -48,6 +65,7 @@ enum CaptureDrag {
     }
 
     /// Keeps itself alive for the length of the drag.
+    @MainActor
     private final class Source: NSObject, NSDraggingSource {
         private static var active: Set<Source> = []
         private let ended: (Bool) -> Void

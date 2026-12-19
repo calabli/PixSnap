@@ -27,19 +27,14 @@ final class Updater {
 
     /// This copy's version; `--pretend-version 0.3.0` stands in for testing.
     var currentVersion: String {
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--pretend-version"), arguments.indices.contains(flag + 1) { return arguments[flag + 1] }
-        return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        LaunchArguments.current.value(after: "--pretend-version")
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
     /// `--update-feed <url>` reads another `latest.json` (a file:// one, say) for testing.
     private var feed: URL {
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--update-feed"), arguments.indices.contains(flag + 1) {
-            let value = arguments[flag + 1]
-            return value.contains("://") ? URL(string: value) ?? Self.feed : URL(fileURLWithPath: value)
-        }
-        return Self.feed
+        guard let value = LaunchArguments.current.value(after: "--update-feed") else { return Self.feed }
+        return value.contains("://") ? URL(string: value) ?? Self.feed : URL(fileURLWithPath: value)
     }
 
     /// Checks soon after launch if it's been a day, then keeps checking daily.
@@ -51,7 +46,7 @@ final class Updater {
         timer = Timer.scheduledTimer(withTimeInterval: first, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.check(userInitiated: false)
-                self?.timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { _ in
+                self?.timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.check(userInitiated: false) }
                 }
             }
@@ -65,7 +60,11 @@ final class Updater {
             present(window)
             return
         }
-        guard checking == nil else { return }
+        if checking != nil {
+            // Asked for while the daily check is running: start over, saying what comes of it.
+            guard userInitiated else { return }
+            checking?.cancel()
+        }
         let started = Date()
         if userInitiated {
             let window = self.window ?? makeWindow()
@@ -73,7 +72,6 @@ final class Updater {
             present(window)
         }
         checking = Task {
-            defer { checking = nil }
             let outcome: Result<UpdateInfo, Error>
             do {
                 outcome = .success(try await fetch())
@@ -84,7 +82,9 @@ final class Updater {
             if userInitiated, Date().timeIntervalSince(started) < 0.8 {
                 try? await Task.sleep(for: .seconds(0.8 - Date().timeIntervalSince(started)))
             }
+            // Cancelled: `checking` may already be a newer check.
             guard !Task.isCancelled else { return }
+            checking = nil
             switch outcome {
             case .success(let info):
                 UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
@@ -117,6 +117,8 @@ final class Updater {
         window.onCancel = { [weak self] in
             self?.checking?.cancel()
             self?.checking = nil
+            self?.installing?.cancel()
+            self?.installing = nil
         }
         self.window = window
         return window
@@ -146,68 +148,76 @@ final class Updater {
         window.showUpdate(info, current: currentVersion)
         present(window)
         // Development: goes straight on to downloading (`--install-update`).
-        if CommandLine.arguments.contains("--install-update") { install(info, in: window) }
+        if LaunchArguments.current.contains("--install-update") { install(info, in: window) }
     }
 
     // MARK: Installing
 
-    private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    private nonisolated static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("com.pixsnap.PixSnap/Updates", isDirectory: true)
 
     private func install(_ info: UpdateInfo, in window: UpdateWindow) {
-        // Only ever hand an installer package to the system, whatever the feed says.
-        guard info.url.pathExtension.lowercased() == "pkg" else {
+        // Only ever hand an installer package to the system, and one that came over a secure
+        // connection, whatever the feed says. (A local feed, for development, may name a local file.)
+        guard info.url.pathExtension.lowercased() == "pkg",
+              info.url.scheme?.lowercased() == "https" || (feed.isFileURL && info.url.isFileURL) else {
             window.setFailed("更新信息里的安装包地址不对，没有下载。")
             return
         }
         window.setDownloading(0)
-        Task {
+        installing = Task {
             do {
-                let package = try await download(info) { fraction in window.setDownloading(fraction) }
+                let package = try await Self.download(info) { fraction in window.setDownloading(fraction) }
+                // Closed while it was downloading: not now after all.
+                try Task.checkCancellation()
                 window.setOpeningInstaller()
-                NSWorkspace.shared.open(package)
+                guard NSWorkspace.shared.open(package) else { throw CocoaError(.fileReadUnknown) }
                 // Out of the way, so the installer can replace this copy.
                 try? await Task.sleep(for: .seconds(1.5))
                 NSApp.terminate(nil)
             } catch {
+                guard !Task.isCancelled else { return }
                 NSLog("PixSnap update download failed: \(error)")
                 window.setFailed(error is ChecksumMismatch ? "下载的安装包校验不对，没有打开。请再试一次。" : "下载失败：\(error.localizedDescription)")
             }
         }
     }
 
+    /// The download going on; closing the window cancels it.
+    private var installing: Task<Void, Never>?
+
     private struct ChecksumMismatch: Error {}
 
-    /// Downloads the installer into Caches, reporting progress, and checks its SHA-256.
-    private func download(_ info: UpdateInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> URL {
-        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let destination = Self.folder.appendingPathComponent(info.url.lastPathComponent)
+    /// Downloads the installer into Caches, reporting progress, and checks its SHA-256. Off the
+    /// main actor: it goes through the download byte by byte.
+    private nonisolated static func download(_ info: UpdateInfo, progress: @MainActor @Sendable (Double) -> Void) async throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent(info.url.lastPathComponent)
         try? FileManager.default.removeItem(at: destination)
 
         let (bytes, response) = try await URLSession.shared.bytes(from: info.url)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
         let expected = max(Int(response.expectedContentLength), info.size, 1)
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
         let handle = try FileHandle(forWritingTo: destination)
         defer { try? handle.close() }
+        let chunk = 256 * 1024
         var hasher = SHA256()
-        var buffer = Data(capacity: 256 * 1024)
-        var received = 0, lastReported = 0
-        for try await byte in bytes {
-            buffer.append(byte)
-            guard buffer.count >= 256 * 1024 else { continue }
+        var buffer = Data(capacity: chunk)
+        var received = 0
+        func flush() async throws {
+            try Task.checkCancellation()
             hasher.update(data: buffer)
             try handle.write(contentsOf: buffer)
             received += buffer.count
             buffer.removeAll(keepingCapacity: true)
-            if received - lastReported >= 512 * 1024 {
-                lastReported = received
-                progress(min(1, Double(received) / Double(expected)))
-            }
+            await progress(min(1, Double(received) / Double(expected)))
         }
-        hasher.update(data: buffer)
-        try handle.write(contentsOf: buffer)
-        progress(1)
+        for try await byte in bytes {
+            buffer.append(byte)
+            if buffer.count >= chunk { try await flush() }
+        }
+        try await flush()
 
         let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard digest == info.sha256.lowercased() else {
@@ -226,7 +236,7 @@ final class UpdateWindow: NSPanel {
     var onSkip: (() -> Void)?
     var onInstall: (() -> Void)?
     var onRetry: (() -> Void)?
-    /// Closed while still checking.
+    /// Closed while still checking or downloading.
     var onCancel: (() -> Void)?
 
     enum Result {
@@ -235,7 +245,6 @@ final class UpdateWindow: NSPanel {
 
     /// Checking, or downloading: the window isn't just showing an answer.
     private(set) var isBusy = false
-    private var isChecking = false
 
     private let status = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
@@ -265,8 +274,7 @@ final class UpdateWindow: NSPanel {
     }
 
     override func close() {
-        if isChecking { onCancel?() }
-        isChecking = false
+        if isBusy { onCancel?() }
         isBusy = false
         super.close()
     }
@@ -345,7 +353,6 @@ final class UpdateWindow: NSPanel {
     }
 
     func showChecking(current: String) {
-        isChecking = true
         isBusy = true
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
@@ -358,7 +365,6 @@ final class UpdateWindow: NSPanel {
     }
 
     func showResult(_ result: Result, _ heading: String, _ detail: String) {
-        isChecking = false
         isBusy = false
         let badge: (String, NSColor) = switch result {
         case .upToDate: ("checkmark.circle.fill", .systemGreen)
@@ -375,7 +381,6 @@ final class UpdateWindow: NSPanel {
     }
 
     func showUpdate(_ info: UpdateInfo, current: String) {
-        isChecking = false
         isBusy = false
         let notes = NSTextView()
         notes.isEditable = false

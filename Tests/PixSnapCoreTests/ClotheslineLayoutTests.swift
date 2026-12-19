@@ -89,5 +89,16 @@ final class ClotheslineLayoutTests: XCTestCase {
         XCTAssertEqual(ropes[2].entries, Array(today.prefix(2)))
         XCTAssertEqual(Set(ropes.flatMap(\.entries).map(\.id)).count, 12)
     }
-}
 
+    func testFittingCountTakesTheNewestThatFit() {
+        let square = CGSize(width: 100, height: 100)
+        // Each takes 100 and a gap, after one gap at the start.
+        let gap = ClotheslineLayout.minimumGap
+        func count(_ sizes: [CGSize], rope: CGFloat) -> Int { ClotheslineLayout.fittingCount(pointSizes: sizes, ropeLength: rope, height: 100) }
+        XCTAssertEqual(count([], rope: 500), 0)
+        XCTAssertEqual(count([square], rope: 10), 1)
+        XCTAssertEqual(count(Array(repeating: square, count: 9), rope: gap + 3 * (100 + gap)), 3)
+        XCTAssertEqual(count(Array(repeating: square, count: 9), rope: gap + 3 * (100 + gap) - 1), 2)
+        XCTAssertEqual(count(Array(repeating: square, count: 2), rope: 5000), 2)
+    }
+}

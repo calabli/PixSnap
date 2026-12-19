@@ -15,12 +15,18 @@ final class CaptureCoordinator {
     /// Display frames when the current capture started.
     private var captureScreenFrames: [CGRect] = []
     private var screenObserver: NSObjectProtocol?
-    /// The selection is for a long screenshot rather than a plain capture.
-    private var selectsScrollingRegion = false
-    /// The selection is for a delayed capture: the region is taken when the countdown ends.
-    private var selectsDelayedRegion = false
-    /// The selection is for a screen recording.
-    private var selectsRecordingRegion = false
+    /// What a selection is for.
+    private enum Purpose {
+        case capture
+        /// The region for a long screenshot.
+        case scrolling
+        /// The region taken when the countdown ends.
+        case delayed
+        case recording
+    }
+
+    /// What the selection on screen is for.
+    private var purpose = Purpose.capture
     private var recording: RecordingSession?
     /// The panel before a recording, while it's open.
     private var recordingSetup: RecordingSetupPanel?
@@ -109,8 +115,7 @@ final class CaptureCoordinator {
             guard let self else { return }
             let kept = HistoryLibrary.shared.add(finished, sourceApp: nil)
             let visible = screen.visibleFrame
-            let fit = min(1, (visible.height - 60) / finished.pointSize.height, (visible.width - 40) / finished.pointSize.width)
-            let size = CGSize(width: (finished.pointSize.width * fit).rounded(), height: (finished.pointSize.height * fit).rounded())
+            let size = ScreenGeometry.floatingSize(for: finished.pointSize, in: visible)
             pin(finished, at: ScreenGeometry.centered(size, in: visible), on: screen, historyID: kept?.id)
         }
     }
@@ -121,13 +126,15 @@ final class CaptureCoordinator {
               let screen = NSScreen.underMouse
         else { return }
         pin(capture, at: ScreenGeometry.centered(capture.pointSize, in: screen.visibleFrame), on: screen)
-        if pinned { floatingCaptures.last?.setPinned(true) }
-        if CommandLine.arguments.contains("--bar") { floatingCaptures.last?.showBar() }
-        if CommandLine.arguments.contains("--select-text") { floatingCaptures.last?.selectText() }
-        if CommandLine.arguments.contains("--bigbang") { floatingCaptures.last?.bigBangNow() }
-        if CommandLine.arguments.contains("--beautify") { floatingCaptures.last?.beautifyNow() }
-        if CommandLine.arguments.contains("--translate") { floatingCaptures.last?.translateNow() }
-        if CommandLine.arguments.contains("--airdrop") { floatingCaptures.last?.airDropNow() }
+        guard let floating = floatingCaptures.last else { return }
+        if pinned { floating.setPinned(true) }
+        let arguments = LaunchArguments.current
+        if arguments.contains("--bar") { floating.showBar() }
+        if arguments.contains("--select-text") { floating.selectText() }
+        if arguments.contains("--bigbang") { floating.bigBangNow() }
+        if arguments.contains("--beautify") { floating.beautifyNow() }
+        if arguments.contains("--translate") { floating.translateNow() }
+        if arguments.contains("--airdrop") { floating.airDropNow() }
     }
 
     /// Development: what 美化 makes of an image file — its guess printed, every style written to
@@ -157,6 +164,7 @@ final class CaptureCoordinator {
         guard !isCapturing, let capture = Self.loadCapture(at: url),
               let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) else { return }
         isCapturing = true
+        purpose = .capture
         captureScreenFrames = NSScreen.screens.map(\.frame)
         sessionID += 1
         let primaryHeight = NSScreen.screens.first?.frame.maxY ?? 0
@@ -184,10 +192,6 @@ final class CaptureCoordinator {
     /// Called with the timings once the overlay has drawn its first frame.
     var onOverlayDrawn: ((CaptureTiming) -> Void)?
 
-    func startCapture() {
-        startCapture(timing: CaptureTiming())
-    }
-
     /// The whole screen under the cursor, at once.
     func startFullScreenCapture() {
         guard !isCapturing, PermissionGuide.ensureScreenCapture() else { return }
@@ -199,8 +203,7 @@ final class CaptureCoordinator {
                 let capture = Capture(image: image, scale: screen.backingScaleFactor)
                 // Floated at half size in the middle, so it doesn't look like the screen itself.
                 let visible = screen.visibleFrame
-                let fit = min(0.5, (visible.width - 80) / capture.pointSize.width, (visible.height - 80) / capture.pointSize.height)
-                let size = CGSize(width: (capture.pointSize.width * fit).rounded(), height: (capture.pointSize.height * fit).rounded())
+                let size = ScreenGeometry.fitted(capture.pointSize, in: visible, margins: CGSize(width: 80, height: 80), maximumScale: 0.5)
                 keep(capture, sourceApp: sourceApp, at: ScreenGeometry.centered(size, in: visible), on: screen)
             } catch {
                 NSLog("PixSnap full-screen capture failed: \(error)")
@@ -215,10 +218,8 @@ final class CaptureCoordinator {
     /// menu, hover something, or let an animation get there), then what's in it right then is
     /// captured.
     func startDelayedCapture() {
-        guard !isCapturing, countdown == nil else { return }
-        selectsDelayedRegion = true
-        startCapture()
-        if !isCapturing { selectsDelayedRegion = false }
+        guard countdown == nil else { return }
+        startCapture(for: .delayed, timing: CaptureTiming())
     }
 
     /// Development: a delayed capture of `region` (global AppKit coordinates) without selecting it.
@@ -263,10 +264,9 @@ final class CaptureCoordinator {
             recordingSetup.start()
             return
         }
-        guard !isCapturing else { return }
-        selectsRecordingRegion = true
-        startCapture()
-        if !isCapturing { selectsRecordingRegion = false }
+        // Counting down to one already.
+        guard countdown == nil else { return }
+        startCapture(for: .recording, timing: CaptureTiming())
     }
 
     /// The setup panel first (普通 or 讲解, sound, camera), then — after a countdown in 讲解 — the recording.
@@ -309,13 +309,18 @@ final class CaptureCoordinator {
         let session = RecordingSession(region: region, on: screen, tutorial: tutorial, camera: camera)
         let sourceApp = NSWorkspace.shared.frontmostApplication
         session.onFinish = { [weak self] result in
-            self?.recording = nil
-            guard let self, let (url, duration) = result else { return }
+            guard let self else { return }
+            recording = nil
+            guard let (url, duration) = result else { return }
             let size = recordingPixelSize(points: region.size, scale: screen.backingScaleFactor)
             // Into history (and onto the clothesline) like a screenshot.
             let entry = HistoryLibrary.shared.addRecording(url, duration: duration, pixelSize: size, scale: screen.backingScaleFactor,
                                                            sourceApp: sourceApp)
             let video = entry.flatMap { HistoryLibrary.shared.videoURL(for: $0) } ?? url
+            guard !isQuitting else {
+                if entry == nil { Self.keepInSaveFolder(video) }
+                return
+            }
             if tutorial {
                 // Straight into 精修 (and the guide), where the zooms, pointer and keys go on.
                 StudioWindow.show(video: video, on: screen)
@@ -326,6 +331,39 @@ final class CaptureCoordinator {
         }
         recording = session
         Task { await session.start() }
+    }
+
+    // MARK: Quitting
+
+    private var isQuitting = false
+
+    var isRecording: Bool { recording != nil }
+
+    /// Stops the recording that's running, if any, and returns when it's been kept.
+    func finishRecordingBeforeQuitting() async {
+        guard let recording else { return }
+        isQuitting = true
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let keep = recording.onFinish
+            recording.onFinish = { result in
+                keep(result)
+                done.resume()
+            }
+            recording.stop()
+        }
+    }
+
+    /// With history off there's no window to save it from any more, so it goes where saved
+    /// recordings do.
+    private static func keepInSaveFolder(_ video: URL) {
+        let folder = ImageExporter.saveFolder
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = CaptureFileNamer.uniqueURL(in: folder, for: Date(), label: CaptureFileNamer.recordingLabel, pathExtension: video.pathExtension)
+            try FileManager.default.moveItem(at: video, to: url)
+        } catch {
+            NSLog("PixSnap could not save a recording while quitting: \(error)")
+        }
     }
 
     private func showRecording(_ video: URL, duration: Double, pixelSize: CGSize, near region: CGRect, on screen: NSScreen, historyID: UUID?) {
@@ -399,13 +437,8 @@ final class CaptureCoordinator {
                 let finished = WindowBackdrop.render(image, scale: scale, background: style.background, shadow: style.keepsShadow) ?? image
                 let capture = Capture(image: finished, scale: scale)
                 guard let screen else { return }
-                let visible = screen.visibleFrame
-                let fit = min(1, (visible.width - 40) / capture.pointSize.width, (visible.height - 60) / capture.pointSize.height)
-                let size = CGSize(width: (capture.pointSize.width * fit).rounded(), height: (capture.pointSize.height * fit).rounded())
-                var origin = CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2)
-                origin.x = min(max(origin.x, visible.minX + 10), visible.maxX - size.width - 10)
-                origin.y = min(max(origin.y, visible.minY + 50), visible.maxY - size.height - 10)
-                keep(capture, sourceApp: sourceApp, at: CGRect(origin: origin, size: size), on: screen)
+                let floating = ScreenGeometry.floatingFrame(for: capture.pointSize, around: CGPoint(x: frame.midX, y: frame.midY), in: screen.visibleFrame)
+                keep(capture, sourceApp: sourceApp, at: floating, on: screen)
             } catch {
                 NSLog("PixSnap window capture failed: \(error)")
                 NSSound.beep()
@@ -424,16 +457,19 @@ final class CaptureCoordinator {
     /// A long screenshot: select the region as usual, then scroll its content while PixSnap
     /// stitches it together.
     func startScrollingCapture() {
-        guard !isCapturing, scrollSession == nil else { return }
-        selectsScrollingRegion = true
-        startCapture()
-        if !isCapturing { selectsScrollingRegion = false }
+        guard scrollSession == nil else { return }
+        startCapture(for: .scrolling, timing: CaptureTiming())
     }
 
-    func startCapture(timing: CaptureTiming) {
+    func startCapture(timing: CaptureTiming? = nil) {
+        startCapture(for: .capture, timing: timing ?? CaptureTiming())
+    }
+
+    private func startCapture(for purpose: Purpose, timing: CaptureTiming) {
         guard !isCapturing else { return }
         guard PermissionGuide.ensureScreenCapture() else { return }
         isCapturing = true
+        self.purpose = purpose
         captureScreenFrames = NSScreen.screens.map(\.frame)
         timing.mark("权限")
 
@@ -479,7 +515,7 @@ final class CaptureCoordinator {
         window.selectionView.onSelect = { [weak self] rect in self?.finish(frozen: frozen, viewRect: rect) }
         // A clicked window is captured by itself, unless this selection is for a long screenshot or a
         // delayed capture, where its frame is just the region.
-        if !selectsScrollingRegion, !selectsDelayedRegion, !selectsRecordingRegion {
+        if purpose == .capture {
             window.selectionView.onSelectWindow = { [weak self] index in
                 guard let self else { return }
                 let sourceApp = previousApp
@@ -525,39 +561,37 @@ final class CaptureCoordinator {
         )
         // The app that was in front when the capture started, recorded in history ("微信", "Figma"…).
         let sourceApp = previousApp
-        let scrolling = selectsScrollingRegion, delayed = selectsDelayedRegion, recording = selectsRecordingRegion
+        let purpose = purpose
         endSession()
         let scale = frozen.screen.backingScaleFactor
-        if scrolling || delayed || recording {
-            let screenFrame = frozen.screen.frame
-            let region = CGRect(x: screenFrame.minX + pixelRect.minX / scale, y: screenFrame.minY + screenFrame.height - pixelRect.maxY / scale,
-                                width: pixelRect.width / scale, height: pixelRect.height / scale).integral
-            if scrolling {
-                guard region.width >= 20, region.height >= 40 else { return }
-                startScrolling(in: region, on: frozen.screen, sourceApp: sourceApp)
-            } else if recording {
-                guard region.width >= 16, region.height >= 16 else { return }
-                setUpRecording(in: region, on: frozen.screen)
-            } else {
-                guard region.width >= 1, region.height >= 1 else { return }
-                startCountdown(over: region, on: frozen.screen, sourceApp: sourceApp)
-            }
-            return
+        // Where it was taken (pixel rect has a top-left origin; the screen a bottom-left one).
+        let screenFrame = frozen.screen.frame
+        let selected = CGRect(x: screenFrame.minX + pixelRect.minX / scale, y: screenFrame.maxY - pixelRect.maxY / scale,
+                              width: pixelRect.width / scale, height: pixelRect.height / scale)
+        let region = selected.integral
+        switch purpose {
+        case .capture:
+            finishCapture(frozen, pixelRect: pixelRect, at: selected, sourceApp: sourceApp)
+        case .scrolling:
+            guard region.width >= 20, region.height >= 40 else { return }
+            startScrolling(in: region, on: frozen.screen, sourceApp: sourceApp)
+        case .recording:
+            guard region.width >= 16, region.height >= 16 else { return }
+            setUpRecording(in: region, on: frozen.screen)
+        case .delayed:
+            guard region.width >= 1, region.height >= 1 else { return }
+            startCountdown(over: region, on: frozen.screen, sourceApp: sourceApp)
         }
+    }
+
+    /// Cuts the selection out of the frozen screen and floats it exactly where it was taken.
+    private func finishCapture(_ frozen: FrozenScreen, pixelRect: CGRect, at imageFrame: CGRect, sourceApp: NSRunningApplication?) {
         guard pixelRect.width >= 1, pixelRect.height >= 1,
               let cropped = frozen.image.cropping(to: pixelRect) else { return }
 
-        let capture = Capture(image: cropped, scale: scale)
-        // Pin it exactly where it was taken (pixel rect has a top-left origin; the screen a bottom-left one).
-        let screenFrame = frozen.screen.frame
-        let imageFrame = CGRect(
-            x: screenFrame.minX + pixelRect.minX / scale,
-            y: screenFrame.minY + screenFrame.height - pixelRect.maxY / scale,
-            width: capture.pointSize.width,
-            height: capture.pointSize.height
-        )
+        let capture = Capture(image: cropped, scale: frozen.screen.backingScaleFactor)
         guard AppSettings.shared.autoBeautify != AppSettings.autoBeautifyOff else {
-            return keepCapture(capture, at: imageFrame, on: frozen.screen, sourceApp: sourceApp)
+            return keep(capture, sourceApp: sourceApp, at: imageFrame, on: frozen.screen)
         }
         // 截完自动美化: finished first, then kept and floated centered where it was taken.
         Task {
@@ -565,35 +599,21 @@ final class CaptureCoordinator {
                   let finished = await Task.detached(priority: .userInitiated, operation: {
                       Beautifier.render(capture.image, scale: capture.scale, style: style)
                   }).value else {
-                return keepCapture(capture, at: imageFrame, on: frozen.screen, sourceApp: sourceApp)
+                return keep(capture, sourceApp: sourceApp, at: imageFrame, on: frozen.screen)
             }
             let result = Capture(image: finished, scale: capture.scale)
-            let visible = frozen.screen.visibleFrame
-            let fit = min(1, (visible.height - 60) / result.pointSize.height, (visible.width - 40) / result.pointSize.width)
-            let size = CGSize(width: (result.pointSize.width * fit).rounded(), height: (result.pointSize.height * fit).rounded())
-            var frame = CGRect(x: imageFrame.midX - size.width / 2, y: imageFrame.midY - size.height / 2, width: size.width, height: size.height)
-            frame.origin.x = min(max(frame.minX, visible.minX + 10), visible.maxX - size.width - 10)
-            frame.origin.y = min(max(frame.minY, visible.minY + 50), visible.maxY - size.height - 10)
-            keepCapture(result, at: frame, on: frozen.screen, sourceApp: sourceApp)
+            let frame = ScreenGeometry.floatingFrame(for: result.pointSize, around: CGPoint(x: imageFrame.midX, y: imageFrame.midY),
+                                                     in: frozen.screen.visibleFrame)
+            keep(result, sourceApp: sourceApp, at: frame, on: frozen.screen)
         }
-    }
-
-    /// Copied (if Settings says so), kept in history and floated at `frame`.
-    private func keepCapture(_ capture: Capture, at frame: CGRect, on screen: NSScreen, sourceApp: NSRunningApplication?) {
-        if AppSettings.shared.copiesAfterCapture { ImageExporter.copyToPasteboard(capture) }
-        let entry = HistoryLibrary.shared.add(capture, sourceApp: sourceApp)
-        pin(capture, at: frame, on: screen, historyID: entry?.id)
     }
 
     /// A finished image (美化, 翻译) floating over where its original is, and kept in history.
     private func keep(_ finished: Capture, over window: FloatingCaptureWindow, screen: NSScreen) {
         let entry = HistoryLibrary.shared.add(finished, sourceApp: nil)
-        let original = window.imageFrame, visible = (window.screen ?? screen).visibleFrame
-        let fit = min(1, (visible.height - 60) / finished.pointSize.height, (visible.width - 40) / finished.pointSize.width)
-        let size = CGSize(width: (finished.pointSize.width * fit).rounded(), height: (finished.pointSize.height * fit).rounded())
-        let x = min(max(original.midX - size.width / 2, visible.minX + 10), visible.maxX - size.width - 10)
-        let y = min(max(original.midY - size.height / 2, visible.minY + 50), visible.maxY - size.height - 10)
-        pin(finished, at: CGRect(x: x, y: y, width: size.width, height: size.height), on: window.screen ?? screen, historyID: entry?.id)
+        let original = window.imageFrame, screen = window.screen ?? screen
+        let frame = ScreenGeometry.floatingFrame(for: finished.pointSize, around: CGPoint(x: original.midX, y: original.midY), in: screen.visibleFrame)
+        pin(finished, at: frame, on: screen, historyID: entry?.id)
     }
 
     private func pin(
@@ -652,15 +672,9 @@ final class CaptureCoordinator {
                 try? png.write(to: output)
                 scrollOutput = nil
             }
-            if AppSettings.shared.copiesAfterCapture { ImageExporter.copyToPasteboard(capture) }
-            let entry = HistoryLibrary.shared.add(capture, sourceApp: sourceApp)
             // Its top where the region's top was, as tall as the screen allows.
-            let visible = screen.visibleFrame
-            let fit = min(1, (visible.height - 60) / capture.pointSize.height, (visible.width - 40) / capture.pointSize.width)
-            let size = CGSize(width: (capture.pointSize.width * fit).rounded(), height: (capture.pointSize.height * fit).rounded())
-            let top = min(region.maxY, visible.maxY - 10)
-            let x = min(max(region.midX - size.width / 2, visible.minX + 10), visible.maxX - size.width - 10)
-            pin(capture, at: CGRect(x: x, y: top - size.height, width: size.width, height: size.height), on: screen, historyID: entry?.id)
+            let frame = ScreenGeometry.floatingFrame(for: capture.pointSize, centerX: region.midX, top: region.maxY, in: screen.visibleFrame)
+            keep(capture, sourceApp: sourceApp, at: frame, on: screen)
         }
         scrollSession = session
         session.start()
@@ -670,9 +684,6 @@ final class CaptureCoordinator {
         overlays.forEach { $0.orderOut(nil) }
         overlays.removeAll()
         isCapturing = false
-        selectsScrollingRegion = false
-        selectsDelayedRegion = false
-        selectsRecordingRegion = false
         previousApp?.activate()
         previousApp = nil
     }

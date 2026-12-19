@@ -24,19 +24,16 @@ final class HistoryLibrary {
     @ObservationIgnored private let settings = AppSettings.shared
     /// Favorites set while a new capture was still being written, applied once it's recorded.
     @ObservationIgnored private var pendingFavorites: [UUID: Bool] = [:]
+    /// Captures whose files are being written, not in the database yet.
     @ObservationIgnored private var pendingIDs: Set<UUID> = []
     /// Captures deleted while still being written: dropped once the write finishes.
     @ObservationIgnored private var pendingDeletions: Set<UUID> = []
 
     private init() {
         // Development: `--history-dir <folder>` keeps history somewhere else (demo screenshots).
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--history-dir"), arguments.indices.contains(flag + 1) {
-            folder = URL(fileURLWithPath: arguments[flag + 1], isDirectory: true)
-        } else {
-            folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        folder = LaunchArguments.current.file(after: "--history-dir", isDirectory: true)
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("PixSnap/History", isDirectory: true)
-        }
         originals = folder.appendingPathComponent("originals", isDirectory: true)
         thumbnails = folder.appendingPathComponent("thumbnails", isDirectory: true)
         do {
@@ -69,34 +66,47 @@ final class HistoryLibrary {
         let originals = originals, thumbnails = thumbnails
         pendingIDs.insert(entry.id)
         Task {
-            defer { pendingIDs.remove(entry.id) }
             let written = await Task.detached(priority: .utility) {
                 HistoryFiles.write(image.image, id: entry.id, originals: originals, thumbnails: thumbnails)
             }.value
-            guard written else {
-                // Nothing was kept: forget a favorite or deletion asked for meanwhile.
-                pendingFavorites[entry.id] = nil
-                pendingDeletions.remove(entry.id)
-                return
-            }
-            if pendingDeletions.remove(entry.id) != nil {
-                HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
-                return
-            }
-            do {
-                var recorded = entry
-                if let favorite = pendingFavorites.removeValue(forKey: entry.id) { recorded.isFavorite = favorite }
-                try database.insert(recorded)
-            } catch {
-                NSLog("PixSnap could not record a capture in history: \(error)")
-                HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
-                return
-            }
-            cleanUp()
-            revision += 1
+            guard record(entry, filesWritten: written, in: database) else { return }
             await recognizeText(of: entry.id, in: image.image)
         }
         return entry
+    }
+
+    /// Puts a capture whose files have been written into the database, as a favorite if it was made
+    /// one meanwhile. False when it isn't kept: deleted meanwhile, or something failed.
+    private func record(_ entry: HistoryEntry, filesWritten: Bool, in database: HistoryDatabase) -> Bool {
+        // From here on it's in the database or gone, so favorites and deletions go straight there.
+        pendingIDs.remove(entry.id)
+        let isFavorite = pendingFavorites.removeValue(forKey: entry.id) ?? false
+        let isDeleted = pendingDeletions.remove(entry.id) != nil
+        guard filesWritten, !isDeleted else {
+            HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
+            return false
+        }
+        do {
+            var recorded = entry
+            recorded.isFavorite = isFavorite
+            try database.insert(recorded)
+        } catch {
+            NSLog("PixSnap could not record a capture in history: \(error)")
+            HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
+            return false
+        }
+        cleanUp()
+        revision += 1
+        return true
+    }
+
+    /// Whether captures are still being written.
+    var isWriting: Bool { !pendingIDs.isEmpty }
+
+    /// Returns once every capture is written, or after 10 seconds at the most.
+    func finishWriting() async {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while isWriting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     // MARK: Recordings
@@ -120,30 +130,15 @@ final class HistoryLibrary {
             NSLog("PixSnap could not keep a recording in history: \(error)")
             return nil
         }
-        let thumbnails = thumbnails, originals = originals
+        let thumbnails = thumbnails
         pendingIDs.insert(entry.id)
         Task {
-            defer { pendingIDs.remove(entry.id) }
             do {
                 try await HistoryFiles.writeRecordingThumbnails(stored, duration: duration, id: entry.id, thumbnails: thumbnails)
             } catch {
                 NSLog("PixSnap could not make a recording's thumbnails: \(error)")
             }
-            if pendingDeletions.remove(entry.id) != nil {
-                HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
-                return
-            }
-            do {
-                var recorded = entry
-                if let favorite = pendingFavorites.removeValue(forKey: entry.id) { recorded.isFavorite = favorite }
-                try database.insert(recorded)
-            } catch {
-                NSLog("PixSnap could not record a recording in history: \(error)")
-                HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
-                return
-            }
-            cleanUp()
-            revision += 1
+            guard record(entry, filesWritten: true, in: database) else { return }
             if let poster = thumbnail(for: entry)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 await recognizeText(of: entry.id, in: poster)
             }
@@ -365,10 +360,10 @@ final class HistoryLibrary {
         remove(ids.filter { !pendingIDs.contains($0) })
     }
 
-    /// Removes everything, favorites included.
+    /// Removes everything, favorites and captures still being written included.
     func removeAll() {
         guard let ids = try? database?.allIDs() else { return }
-        remove(ids)
+        deletePermanently(ids + pendingIDs)
     }
 
     private func remove(_ ids: [UUID]) {

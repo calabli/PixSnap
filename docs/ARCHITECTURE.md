@@ -43,7 +43,7 @@
 | `PixSnap` | macOS 应用本体 | 窗口、事件、系统框架集成 |
 | `PixSnapCoreTests` / `PixSnapRenderTests` | XCTest 单元测试 | 渲染测试直接比对像素 |
 
-依赖方向严格单向：`PixSnap → PixSnapRender → PixSnapCore`。新增可测试的逻辑优先放进 Core。
+依赖方向严格单向：`PixSnap → PixSnapRender → PixSnapCore`。新增可测试的逻辑优先放进 Core。三个模块都打开了严格并发检查（`StrictConcurrency`），新代码不应带来并发警告。
 
 ## 3. 目录与文件职责
 
@@ -59,6 +59,8 @@
 | `EditHistory.swift` | 基于快照的撤销 / 重做 |
 | `CaptureAction.swift` / `Shortcut.swift` | 截图方式枚举、默认快捷键、平台无关的修饰键 |
 | `CaptureFileNamer.swift` | 保存文件命名与重名处理 |
+| `FileReplacement.swift` | 先写临时文件、成功后再替换目标；导出和保存失败时不动原来的文件 |
+| `LaunchArguments.swift` | 解析命令行参数 |
 | `HistoryDatabase.swift` | 历史索引（SQLite），见 §6.1 |
 | `HistoryGrouping.swift` / `ClotheslineLayout.swift` / `FilmStrip.swift` | 晾衣架按天分绳、照片尺寸排布、胶片布局 |
 | `RopeStyle.swift` | 绳子粗细、颜色、材质 |
@@ -92,7 +94,9 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `main.swift` / `AppDelegate.swift` | 启动（accessory 模式，无 Dock 图标）、菜单栏、开发用命令行参数分发 |
+| `main.swift` / `AppDelegate.swift` | 启动（accessory 模式，无 Dock 图标）、菜单栏；退出前先停下并保存正在进行的录屏、等历史写完 |
+| `DevelopmentFlags.swift` | 开发用命令行参数分发（清单见 DEVELOPMENT.md） |
+| `JSONFile.swift` | 录屏旁的小 JSON（时间线、精修工程）读写，失败写日志 |
 | `HotKey.swift` | Carbon 全局快捷键封装 |
 | `CaptureCoordinator.swift` | 所有截图/录屏流程的总调度，见 §5.1 |
 | `ScreenCapturer.swift` | ScreenCaptureKit 截屏与预热、显示器列表缓存 |
@@ -214,7 +218,7 @@ RecordingSetupPanel（模式/麦克风/系统声音/摄像头）
 
 - 读取 `https://github.com/<owner>/PixSnap/releases/latest/download/latest.json`（普通下载，不走 API）。
 - `UpdateInfo.isUpdate(over:system:)` 比较版本号并检查 `minimumSystemVersion`。
-- 只接受 `.pkg` 地址；流式下载到 `~/Library/Caches/com.pixsnap.PixSnap/Updates/`，边下边算 SHA-256，校验失败删除文件并报错；通过后交给系统“安装器”并退出应用。
+- 只接受 https 的 `.pkg` 地址（本地更新源可用本地文件）；关掉窗口即取消下载；流式下载到 `~/Library/Caches/com.pixsnap.PixSnap/Updates/`，边下边算 SHA-256，校验失败删除文件并报错；通过后交给系统“安装器”并退出应用。
 
 ## 6. 数据与文件格式
 

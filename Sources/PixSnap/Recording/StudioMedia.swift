@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreImage
 import PixSnapCore
 import PixSnapRender
@@ -8,6 +8,7 @@ import PixSnapRender
 enum StudioMedia {
     /// The recording as edited: cut stretches gone, sped-up ones faster and silent (sound at 4× is
     /// only noise). Every audio track is kept, to be mixed into one on export.
+    @MainActor
     static func edited(_ asset: AVAsset, edit: VideoEdit, duration: Double) async throws -> AVAsset {
         guard !edit.changes.isEmpty else { return asset }
         guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
@@ -42,6 +43,7 @@ enum StudioMedia {
     }
 
     /// The finish over `asset` (already edited), its frames `outputScale` of the finished size.
+    @MainActor
     static func composition(for asset: AVAsset, style: RecordingFinisher.Style, plan: ZoomPlan, scale: CGFloat, videoSize: CGSize,
                             timeline: RecordingTimeline?, mosaics: [MosaicRegion] = [], outputSize: CGSize? = nil) async throws -> AVVideoComposition {
         let full = RecordingFinisher.outputSize(video: videoSize, scale: scale, style: style)
@@ -61,6 +63,7 @@ enum StudioMedia {
 
     /// 去掉键盘声: the microphone's track (the mono one; the Mac's sound is stereo) turned down
     /// around each key press in `typing` (times on `asset`). Nil when there's nothing to do.
+    @MainActor
     static func keyNoiseMix(for asset: AVAsset, typing: [Double]) async -> AVAudioMix? {
         guard !typing.isEmpty, let tracks = try? await asset.loadTracks(withMediaType: .audio) else { return nil }
         let duration = (try? await asset.load(.duration).seconds) ?? 0
@@ -89,9 +92,17 @@ enum StudioMedia {
     }
 
     /// Writes `asset` with `composition` as an H.264 MP4 at `bitRate`, its sound mixed into one
-    /// AAC track. `progress` gets 0…1 as it goes.
+    /// AAC track. `progress` gets 0…1 as it goes. A file already at `url` is only replaced once
+    /// the new one is done.
     static func write(_ asset: AVAsset, composition: AVVideoComposition, audioMix: AVAudioMix? = nil, bitRate: Double, to url: URL,
                       progress: @escaping @Sendable (Double) -> Void) async throws {
+        try await FileManager.default.replaceFile(at: url) { temporary in
+            try await encode(asset, composition: composition, audioMix: audioMix, bitRate: bitRate, to: temporary, progress: progress)
+        }
+    }
+
+    private static func encode(_ asset: AVAsset, composition: AVVideoComposition, audioMix: AVAudioMix?, bitRate: Double, to url: URL,
+                               progress: @escaping @Sendable (Double) -> Void) async throws {
         let duration = try await asset.load(.duration).seconds
         let pictures = try await asset.loadTracks(withMediaType: .video)
         let sounds = try await asset.loadTracks(withMediaType: .audio)
@@ -102,7 +113,6 @@ enum StudioMedia {
         pictureOut.videoComposition = composition
         reader.add(pictureOut)
 
-        try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let size = composition.renderSize
         let pictureIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -139,12 +149,24 @@ enum StudioMedia {
 
         guard reader.startReading(), writer.startWriting() else { throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
-        await withTaskGroup(of: Void.self) { group in
+        let allWritten = await withTaskGroup(of: Bool.self) { group in
             for pump in pumps { group.addTask { await pump.run() } }
+            var allWritten = true
+            for await written in group where !written {
+                allWritten = false
+                // The writer has given up (a full disk, say) and won't ask the others for more.
+                pumps.forEach { $0.cancel() }
+            }
+            return allWritten
+        }
+        guard allWritten else {
+            let error = writer.error
+            reader.cancelReading()
+            if writer.status == .writing { writer.cancelWriting() }
+            throw error ?? CocoaError(.fileWriteUnknown)
         }
         await writer.finishWriting()
         guard reader.status == .completed, writer.status == .completed else {
-            try? FileManager.default.removeItem(at: url)
             throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown)
         }
     }
@@ -155,6 +177,8 @@ final class SamplePump: @unchecked Sendable {
     let input: AVAssetWriterInput
     let next: () -> CMSampleBuffer?
     private let queue = DispatchQueue(label: "com.pixsnap.PixSnap.export")
+    /// While it runs; only touched on `queue`.
+    private var running: CheckedContinuation<Bool, Never>?
 
     init(input: AVAssetWriterInput, output: AVAssetReaderOutput) {
         self.input = input
@@ -166,18 +190,27 @@ final class SamplePump: @unchecked Sendable {
         self.next = next
     }
 
-    func run() async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+    /// Returns when every sample is written, or false when the writer failed or it was cancelled.
+    func run() async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            queue.sync { running = done }
             input.requestMediaDataWhenReady(on: queue) { [self] in
-                while input.isReadyForMoreMediaData {
-                    guard let sample = next() else {
-                        input.markAsFinished()
-                        done.resume()
-                        return
-                    }
-                    input.append(sample)
+                while running != nil, input.isReadyForMoreMediaData {
+                    guard let sample = next() else { return finish(true) }
+                    guard input.append(sample) else { return finish(false) }
                 }
             }
         }
+    }
+
+    func cancel() {
+        queue.async { self.finish(false) }
+    }
+
+    private func finish(_ written: Bool) {
+        guard let running else { return }
+        self.running = nil
+        input.markAsFinished()
+        running.resume(returning: written)
     }
 }

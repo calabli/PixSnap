@@ -72,15 +72,15 @@ public struct StudioProject: Codable, Equatable, Sendable {
     /// The mosaics on the edited video's time: a start or end inside a cut moves to where the cut
     /// was; one wholly inside a cut is gone.
     public func mosaics(editedBy edit: VideoEdit, duration: Double) -> [MosaicRegion] {
-        func place(_ t: Double, end: Bool) -> Double {
+        func place(_ t: Double) -> Double {
             if let time = edit.editedTime(t, duration: duration) { return time }
             let cut = edit.changes.first { $0.isCut && $0.start <= t && t <= $0.end }
             return edit.editedTime(cut?.start ?? t, duration: duration) ?? 0
         }
         return mosaics.compactMap { region in
             var moved = region
-            moved.start = place(region.start, end: false)
-            moved.end = place(region.end, end: true)
+            moved.start = place(region.start)
+            moved.end = place(region.end)
             return moved.end > moved.start ? moved : nil
         }
     }

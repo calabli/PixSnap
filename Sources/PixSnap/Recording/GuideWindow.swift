@@ -43,7 +43,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
 
     private init(video: URL) {
         self.video = video
-        timeline = (try? Data(contentsOf: TimelineRecorder.url(forVideo: video))).flatMap { try? JSONDecoder().decode(RecordingTimeline.self, from: $0) }
+        timeline = JSONFile.read(RecordingTimeline.self, from: TimelineRecorder.url(forVideo: video))
         super.init(contentRect: CGRect(x: 0, y: 0, width: 1120, height: 740), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                    backing: .buffered, defer: false)
         title = "图文教程"
@@ -231,6 +231,12 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
         guard items.indices.contains(row) else { return }
         items.remove(at: row)
         table.reloadData()
+        guard !items.isEmpty else {
+            preview.image = nil
+            buttons.forEach { $0.isEnabled = false }
+            status.stringValue = "步骤都删掉了。重新打开图文教程可以找回来。"
+            return
+        }
         table.selectRowIndexes([min(row, items.count - 1)], byExtendingSelection: false)
         showPreview()
         status.stringValue = "\(items.count) 步。导出时序号会重新排。"
@@ -243,25 +249,39 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
         return text.isEmpty ? "操作步骤" : text
     }
 
-    /// Each step's picture, numbered in the order the steps are now.
-    private func numberedPictures() async -> [(title: String, image: CGImage)] {
+    /// What the files are called: the title, where a file can be called that.
+    private var fileName: String {
+        let name = CaptureFileNamer.fileName(from: guideTitle)
+        return name.isEmpty ? "操作步骤" : name
+    }
+
+    /// Each step with its picture, numbered in the order the steps are now; one whose picture can't
+    /// be had is left out.
+    private func illustratedSteps() async -> [(step: StepGuide.Step, image: CGImage)] {
         let asset = AVURLAsset(url: video)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
         generator.requestedTimeToleranceAfter = .zero
-        var result: [(String, CGImage)] = []
-        for (index, item) in items.enumerated() {
+        var result: [(StepGuide.Step, CGImage)] = []
+        for item in items {
             let time = CMTime(seconds: max(0, item.step.t - 0.08), preferredTimescale: 600)
             guard let (frame, _) = try? await generator.image(at: time) else { continue }
             let radius = max(24, CGFloat(frame.width) / max(CGFloat(timeline?.width ?? 1), 1) * 30)
-            result.append((item.step.title, GuideRenderer.annotate(frame, number: index + 1, x: item.step.x, y: item.step.y, radius: radius) ?? frame))
+            result.append((item.step, GuideRenderer.annotate(frame, number: result.count + 1, x: item.step.x, y: item.step.y, radius: radius) ?? frame))
         }
         return result
     }
 
+    private func longImage() async -> CGImage? {
+        GuideRenderer.longImage(title: guideTitle, steps: await illustratedSteps().map { ($0.step.title, $0.image) })
+    }
+
     @objc private func copyLongImage() {
         Task {
-            guard let image = GuideRenderer.longImage(title: guideTitle, steps: await numberedPictures()) else { return }
+            guard let image = await longImage() else {
+                status.stringValue = "没能生成长图"
+                return
+            }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: CGSize(width: image.width / 2, height: image.height / 2))])
             status.stringValue = "已复制长图"
@@ -271,7 +291,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     @objc private func exportLongImage() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(guideTitle).png"
+        panel.nameFieldStringValue = "\(fileName).png"
         panel.directoryURL = AppSettings.shared.saveFolder
         panel.beginSheetModal(for: self) { [weak self] response in
             MainActor.assumeIsolated {
@@ -287,7 +307,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "存到这里"
-        panel.message = "选一个文件夹：会放进 \(guideTitle).md 和 images 文件夹"
+        panel.message = "选一个文件夹：会放进 \(fileName).md 和 images 文件夹"
         panel.directoryURL = AppSettings.shared.saveFolder
         panel.beginSheetModal(for: self) { [weak self] response in
             MainActor.assumeIsolated {
@@ -300,7 +320,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     private func writeLongImage(to url: URL) {
         status.stringValue = "正在生成长图…"
         Task {
-            guard let image = GuideRenderer.longImage(title: guideTitle, steps: await numberedPictures()),
+            guard let image = await longImage(),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
                 status.stringValue = "没能生成长图"
                 return
@@ -317,17 +337,16 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     private func writeMarkdown(in folder: URL) {
         status.stringValue = "正在导出 Markdown…"
         Task {
-            let pictures = await numberedPictures()
+            let steps = await illustratedSteps()
             let images = folder.appendingPathComponent("images", isDirectory: true)
             do {
                 try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-                for (index, picture) in pictures.enumerated() {
-                    if let png = NSBitmapImageRep(cgImage: picture.image).representation(using: .png, properties: [:]) {
+                for (index, step) in steps.enumerated() {
+                    if let png = NSBitmapImageRep(cgImage: step.image).representation(using: .png, properties: [:]) {
                         try png.write(to: images.appendingPathComponent("\(index + 1).png"))
                     }
                 }
-                let steps = items.map(\.step)
-                try StepGuide.markdown(title: guideTitle, steps: steps).write(to: folder.appendingPathComponent("\(guideTitle).md"), atomically: true, encoding: .utf8)
+                try StepGuide.markdown(title: guideTitle, steps: steps.map(\.step)).write(to: folder.appendingPathComponent("\(fileName).md"), atomically: true, encoding: .utf8)
                 status.stringValue = "Markdown 已存到“\(folder.lastPathComponent)”"
             } catch {
                 status.stringValue = "导出失败：\(error.localizedDescription)"

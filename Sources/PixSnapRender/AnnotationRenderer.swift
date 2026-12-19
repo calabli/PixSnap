@@ -14,7 +14,7 @@ public enum AnnotationRenderer {
         filter.scale = Float(max(8, 9 * scale))
         filter.center = .zero
         guard let output = filter.outputImage?.cropped(to: input.extent) else { return nil }
-        return CIContext().createCGImage(output, from: input.extent)
+        return CIContext.pixSnap.createCGImage(output, from: input.extent)
     }
 
     /// A blurred copy of the screenshot; blur annotations reveal it through their rect.
@@ -24,7 +24,7 @@ public enum AnnotationRenderer {
         filter.inputImage = input.clampedToExtent()
         filter.radius = Float(10 * scale)
         guard let output = filter.outputImage?.cropped(to: input.extent) else { return nil }
-        return CIContext().createCGImage(output, from: input.extent)
+        return CIContext.pixSnap.createCGImage(output, from: input.extent)
     }
 
     /// Draws into a context whose user space is canvas points with a top-left origin.
@@ -59,7 +59,7 @@ public enum AnnotationRenderer {
         let output = document.outputRect
         let width = Int((output.width * scale).rounded())
         let height = Int((output.height * scale).rounded())
-        let colorSpace = base.colorSpace.flatMap { $0.supportsOutput ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let colorSpace = base.colorSpace.flatMap { $0.supportsOutput ? $0 : nil } ?? CGColorSpace.pixSnap
         guard width > 0, height > 0,
               let context = CGContext(
                   data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

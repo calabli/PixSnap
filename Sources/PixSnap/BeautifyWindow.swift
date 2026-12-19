@@ -72,6 +72,7 @@ final class BeautifyWindow: NSPanel {
     private var isDark = false
     private var small: (image: CGImage, scale: CGFloat)?
     private var renderWork: Task<Void, Never>?
+    private var tilesWork: Task<Void, Never>?
 
     private let paddingSlider = NSSlider(value: 40, minValue: BeautifyStyle.manualPaddingRange.lowerBound,
                                          maxValue: BeautifyStyle.manualPaddingRange.upperBound, target: nil, action: nil)
@@ -329,10 +330,13 @@ final class BeautifyWindow: NSPanel {
         styles = suggested + presets.map(\.style)
         presetIDs = suggested.map { _ in nil } + presets.map(\.id)
         let styles = styles
-        Task {
+        // One on its way drew the styles as they were before this.
+        tilesWork?.cancel()
+        tilesWork = Task {
             let rendered = await Task.detached(priority: .userInitiated) {
                 styles.map { Beautifier.render(small.image, scale: small.scale, style: $0) }
             }.value
+            guard !Task.isCancelled else { return }
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
             tileButtons = []
             for (index, image) in rendered.enumerated() {
@@ -379,7 +383,8 @@ final class BeautifyWindow: NSPanel {
         guard presetIDs.indices.contains(item.tag), let id = presetIDs[item.tag] else { return }
         BeautifyPresets.remove(id)
         status.stringValue = "已删除“\(styles[item.tag].name)”"
-        rebuildTiles(selecting: selected == item.tag ? 0 : min(selected, styles.count - 2))
+        // The tiles after it move up one.
+        rebuildTiles(selecting: selected == item.tag ? 0 : selected > item.tag ? selected - 1 : selected)
     }
 
     @objc private func tileClicked(_ sender: NSButton) { select(sender.tag) }
@@ -402,10 +407,8 @@ final class BeautifyWindow: NSPanel {
     private static func smallCopy(of capture: Capture) -> (CGImage, CGFloat) {
         let fit = min(1, previewPixels / CGFloat(max(capture.image.width, capture.image.height)))
         guard fit < 1 else { return (capture.image, capture.scale) }
-        let width = Int(CGFloat(capture.image.width) * fit), height = Int(CGFloat(capture.image.height) * fit)
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (capture.image, capture.scale) }
+        let width = max(1, Int(CGFloat(capture.image.width) * fit)), height = max(1, Int(CGFloat(capture.image.height) * fit))
+        guard let context = CGContext.rgba(width: width, height: height) else { return (capture.image, capture.scale) }
         context.interpolationQuality = .high
         context.draw(capture.image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return (context.makeImage() ?? capture.image, capture.scale * fit)
@@ -438,8 +441,14 @@ final class BeautifyWindow: NSPanel {
     @objc private func saveResult() {
         finished { [weak self] result in
             ImageExporter.saveAsking(result) { outcome in
-                if case .success(let url) = outcome {
+                switch outcome {
+                case .success(let url):
                     self?.status.stringValue = "已保存到“\(url.deletingLastPathComponent().lastPathComponent)”"
+                case .failure(let error):
+                    NSLog("PixSnap could not save a beautified capture: \(error)")
+                    self?.status.stringValue = "保存失败"
+                case nil:
+                    break
                 }
             }
         }

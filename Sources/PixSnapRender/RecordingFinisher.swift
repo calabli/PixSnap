@@ -241,9 +241,7 @@ public enum RecordingFinisher {
     /// A ring, white on clear, tinted per click.
     private static let ringImage: CGImage? = {
         let side = 128
-        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
+        guard let context = CGContext.rgba(width: side, height: side) else { return nil }
         context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.3))
         context.fillEllipse(in: CGRect(x: 12, y: 12, width: 104, height: 104))
         context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
@@ -255,9 +253,8 @@ public enum RecordingFinisher {
     /// A soft yellow glow, brightest in the middle.
     private static let haloImage: CGImage? = {
         let side = 128
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+        let space = CGColorSpace.pixSnap
+        guard let context = CGContext.rgba(width: side, height: side),
               let gradient = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: 1, green: 0.84, blue: 0.2, alpha: 0.45),
                                                                     CGColor(srgbRed: 1, green: 0.84, blue: 0.2, alpha: 0)] as CFArray,
                                         locations: [0, 1]) else { return nil }
