@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds PixSnap with SwiftPM and wraps the binary into build/PixSnap.app.
+# Builds PixSnap with SwiftPM and wraps the binary into build/app.noindex/PixSnap.app.
 # Usage: scripts/build-app.sh [debug|release] [--run]
 set -euo pipefail
 
 CONFIG="${1:-debug}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/PixSnap.app"
+APP="$ROOT/build/app.noindex/PixSnap.app"
 
 cd "$ROOT"
 # Release builds run on both Apple silicon and Intel Macs.
@@ -34,4 +34,16 @@ if [[ "${2:-}" == "--run" ]]; then
         sleep 0.1
     done
     open "$APP"
+fi
+
+# This development copy shares the installed app's bundle ID. Left registered with Launch Services,
+# it shows up as a second PixSnap (Launchpad, "Open With", app lists) next to /Applications/PixSnap.app.
+# Unregistering doesn't affect a running copy, and `open` registers it again when needed. A copy
+# that's starting registers itself as it finishes launching, so after --run this waits a few
+# seconds, in the background.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [[ "${2:-}" == "--run" ]]; then
+    ( sleep 5; "$LSREGISTER" -u "$APP" ) >/dev/null 2>&1 &
+else
+    "$LSREGISTER" -u "$APP" >/dev/null 2>&1 || true
 fi

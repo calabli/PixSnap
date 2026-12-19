@@ -11,7 +11,7 @@
 scripts/build-app.sh debug --run
 ```
 
-脚本用 SwiftPM 编译，打包成 `build/PixSnap.app`，签名后启动（会先结束正在运行的 PixSnap）。也可以用 Xcode 直接打开 `Package.swift` 编辑代码。
+脚本用 SwiftPM 编译，打包成 `build/app.noindex/PixSnap.app`，签名后启动（会先结束正在运行的 PixSnap）。开发版和装好的 PixSnap 是同一个 bundle ID，脚本会在编译完（加 `--run` 时是启动几秒后）把 `build/app.noindex/PixSnap.app` 从系统的应用登记里去掉，免得启动台、“打开方式”里出现两个 PixSnap。也可以用 Xcode 直接打开 `Package.swift` 编辑代码。
 
 运行测试：
 
@@ -56,7 +56,7 @@ swift scripts/make-icon.swift
 
 ## 5. 调试用命令行参数
 
-在 `open build/PixSnap.app --args …` 或直接执行 `build/PixSnap.app/Contents/MacOS/PixSnap …` 时可用。坐标参数 `x,y,w,h` 都是 AppKit 全局坐标（主屏左下角为原点）。
+在 `open build/app.noindex/PixSnap.app --args …` 或直接执行 `build/app.noindex/PixSnap.app/Contents/MacOS/PixSnap …` 时可用。坐标参数 `x,y,w,h` 都是 AppKit 全局坐标（主屏左下角为原点）。
 
 ### 截图与浮动截图
 
@@ -104,7 +104,7 @@ swift scripts/make-icon.swift
 release 版连续截图 20 次，结果写入文件后自动退出（期间屏幕会闪几下，不保存任何截图）：
 
 ```bash
-scripts/build-app.sh release && open build/PixSnap.app --args --benchmark-capture 20 --benchmark-output /tmp/pixsnap-benchmark.txt
+scripts/build-app.sh release && open build/app.noindex/PixSnap.app --args --benchmark-capture 20 --benchmark-output /tmp/pixsnap-benchmark.txt
 ```
 
 ## 7. 持续集成与发布

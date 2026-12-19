@@ -79,8 +79,8 @@ jobs:
 
       - name: 确认签名
         run: |
-          codesign --verify --deep --strict build/PixSnap.app
-          if ! codesign -dvv build/PixSnap.app 2>&1 | grep -q '^Authority='; then
+          codesign --verify --deep --strict build/app.noindex/PixSnap.app
+          if ! codesign -dvv build/app.noindex/PixSnap.app 2>&1 | grep -q '^Authority='; then
             echo "::error::PixSnap.app 没有用证书签名"
             exit 1
           fi

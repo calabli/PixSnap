@@ -15,7 +15,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/root" "$WORK/resources"
-cp -R build/PixSnap.app "$WORK/root/"
+cp -R build/app.noindex/PixSnap.app "$WORK/root/"
 cp Resources/Installer/*.html "$WORK/resources/"
 
 # Not relocatable: otherwise Installer would update whatever copy of PixSnap it finds on the

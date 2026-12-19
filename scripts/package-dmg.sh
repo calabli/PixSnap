@@ -13,7 +13,7 @@ DMG="$ROOT/build/PixSnap-$VERSION.dmg"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-cp -R build/PixSnap.app "$STAGE/"
+cp -R build/app.noindex/PixSnap.app "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
 hdiutil create -volname "PixSnap $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
