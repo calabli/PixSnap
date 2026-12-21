@@ -2,6 +2,42 @@ import AVFoundation
 import PixSnapCore
 import ScreenCaptureKit
 
+/// Which samples go into a recording that can be paused, and how much earlier they move. A sample
+/// counts by when it was captured, not when it's handed over: one from during a pause can arrive
+/// after it, and moved as if it came later it would land before the last one written, which
+/// AVAssetWriter answers by giving up on the whole file. All times are the host clock's.
+struct RecordingClock {
+    /// Time spent paused so far, taken off every sample.
+    private(set) var pausedFor = CMTime.zero
+    /// While paused, when the pause began.
+    private var pausedAt: CMTime?
+    /// When the last pause ended.
+    private var resumedAt: CMTime?
+
+    var isPaused: Bool { pausedAt != nil }
+
+    mutating func pause(at time: CMTime) {
+        if pausedAt == nil { pausedAt = time }
+    }
+
+    mutating func resume(at time: CMTime) {
+        guard let pausedAt else { return }
+        pausedFor = pausedFor + (time - pausedAt)
+        self.pausedAt = nil
+        resumedAt = time
+    }
+
+    /// Whether a sample captured at `time` belongs in the recording.
+    func records(_ time: CMTime) -> Bool {
+        if let pausedAt, time >= pausedAt { return false }
+        if let resumedAt, time < resumedAt { return false }
+        return true
+    }
+
+    /// Where the recording ends, on its own time, when it's stopped at `time`.
+    func end(at time: CMTime) -> CMTime { (pausedAt ?? time) - pausedFor }
+}
+
 /// Records a region of a display to an MP4 (H.264) file: ScreenCaptureKit streams the region's
 /// frames (leaving out the recording's own frame and controls), and AVAssetWriter encodes them as they come.
 /// The system's sound and the microphone, when asked for, go into AAC tracks of their own. Pausing
@@ -24,10 +60,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private let queue = DispatchQueue(label: "com.pixsnap.PixSnap.recording")
     private var firstTime: CMTime?
     private var lastTime: CMTime?
-    /// While paused, when the pause began (host clock, as the samples' times are).
-    private var pausedAt: CMTime?
-    /// Time spent paused so far, taken off every later sample.
-    private var pausedFor = CMTime.zero
+    private var clock = RecordingClock()
+    private var hasReportedFailure = false
 
     /// Where recordings are written until they're saved; cleaned up after a day.
     static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -103,15 +137,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     /// Stops taking in frames and sound until `resume()`.
     func pause() {
-        queue.sync { if pausedAt == nil { pausedAt = Self.now } }
+        queue.sync { clock.pause(at: Self.now) }
     }
 
     func resume() {
-        queue.sync {
-            guard let pausedAt else { return }
-            pausedFor = pausedFor + (Self.now - pausedAt)
-            self.pausedAt = nil
-        }
+        queue.sync { clock.resume(at: Self.now) }
     }
 
     private static var now: CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
@@ -120,8 +150,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// `ProcessInfo.systemUptime` use), or nil before the first frame or while paused.
     func videoTime(atHostSeconds hostSeconds: TimeInterval) -> Double? {
         queue.sync {
-            guard let firstTime, pausedAt == nil else { return nil }
-            return max(0, hostSeconds - pausedFor.seconds - firstTime.seconds)
+            guard let firstTime, !clock.isPaused else { return nil }
+            return max(0, hostSeconds - clock.pausedFor.seconds - firstTime.seconds)
         }
     }
 
@@ -135,7 +165,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     func stop() async -> Double? {
         // Frames only come when something changes, so the last one can be long ago; the video
         // still runs until now, showing it.
-        let stopped = queue.sync { (pausedAt ?? Self.now) - pausedFor }
+        let stopped = queue.sync { clock.end(at: Self.now) }
         try? await stream.stopCapture()
         let times: (first: CMTime, last: CMTime)? = queue.sync {
             guard writer.status == .writing, let firstTime, let lastTime else { return nil }
@@ -154,6 +184,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
         return max(0, (times.last - times.first).seconds)
     }
+
+    /// Why the file couldn't be written (the disk filled up, say), once it couldn't.
+    var failure: Error? { queue.sync { writer.error } }
 
     /// Stops and throws the file away.
     func cancel() async {
@@ -185,7 +218,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     // MARK: SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard sampleBuffer.isValid, pausedAt == nil, writer.status == .writing else { return }
+        if writer.status == .failed, !hasReportedFailure {
+            // Nothing more can be written: stop now rather than let it seem to go on.
+            hasReportedFailure = true
+            onInterrupted?()
+        }
+        guard sampleBuffer.isValid, clock.records(sampleBuffer.presentationTimeStamp), writer.status == .writing else { return }
         if type == .screen {
             guard Self.isComplete(sampleBuffer), let buffer = shifted(sampleBuffer) else { return }
             let time = buffer.presentationTimeStamp
@@ -214,6 +252,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     /// The sample moved earlier by the time spent paused.
     private func shifted(_ buffer: CMSampleBuffer) -> CMSampleBuffer? {
+        let pausedFor = clock.pausedFor
         guard pausedFor != .zero else { return buffer }
         var count: CMItemCount = 0
         CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)

@@ -38,6 +38,13 @@ public struct FloatingLayout: Equatable, Sendable {
         image = CGRect(x: imageX, y: imageY, width: imageFrame.width, height: imageFrame.height)
     }
 
+    /// Where an image floating at `frame` goes when editing has changed its size from `old` to `new`
+    /// (a crop): its top-left corner stays, and so does its zoom, unless that leaves it too small.
+    public static func frame(_ frame: CGRect, resizedFrom old: CGSize, to new: CGSize) -> CGRect {
+        let zoomed = size(new, atZoom: old.width > 0 ? frame.width / old.width : 1) ?? new
+        return CGRect(x: frame.minX, y: frame.maxY - zoomed.height, width: zoomed.width, height: zoomed.height)
+    }
+
     // MARK: Zoom
 
     /// 1 is the image's real size.

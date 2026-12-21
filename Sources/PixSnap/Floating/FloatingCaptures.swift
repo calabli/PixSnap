@@ -28,6 +28,8 @@ final class FloatingCaptures {
         floating.onEdit = { [weak self] window in
             let frame = window.imageFrame
             let history = window.history
+            // Where it is now; it may have been dragged to another display.
+            let screen = window.screen ?? screen
             window.close()
             self?.edit(window.capture, history: history, on: screen, returnFrame: frame, historyID: window.historyID)
         }
@@ -66,7 +68,7 @@ final class FloatingCaptures {
     }
 
     /// Opens edit mode. When it ends, the capture floats again with its annotations:
-    /// at `returnFrame`'s top-left corner if given, otherwise in the middle of the screen.
+    /// at `returnFrame`'s top-left corner and zoom if given, otherwise in the middle of the screen.
     func edit(
         _ capture: Capture,
         history: EditHistory<AnnotationDocument>? = nil,
@@ -74,14 +76,14 @@ final class FloatingCaptures {
         returnFrame: CGRect? = nil,
         historyID: UUID? = nil
     ) {
+        let oldSize = history?.current.outputRect.size ?? capture.pointSize
         let editor = EditorWindowController(capture: capture, history: history, screen: screen)
         editor.onClose = { [weak self] closed in self?.editors.removeAll { $0 === closed } }
         editor.onExit = { [weak self] history in
-            // A crop in edit mode changes the size; keep the top-left corner where it was.
             let size = history.current.outputRect.size
             let visible = screen.visibleFrame
-            let frame = returnFrame.map { CGRect(x: $0.minX, y: $0.maxY - size.height, width: size.width, height: size.height) }
-                ?? CGRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
+            let frame = returnFrame.map { FloatingLayout.frame($0, resizedFrom: oldSize, to: size) }
+                ?? ScreenGeometry.centered(ScreenGeometry.floatingSize(for: size, in: visible), in: visible)
             self?.pin(capture, history: history, at: frame, on: screen, historyID: historyID)
         }
         editors.append(editor)

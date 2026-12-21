@@ -347,7 +347,6 @@ final class SelectionView: NSView {
         return .crosshair
     }
 
-
     // MARK: Overlay
 
     /// Moves the layers and small views to match the current mouse, hover and selection.
@@ -391,7 +390,6 @@ final class SelectionView: NSView {
 
         sizeLabel.isHidden = highlight == nil
         if let highlight { placeSizeLabel(for: highlight) }
-
 
         // While a selection is waiting, the loupe only comes back for dragging its edges.
         let showsMagnifier = mouseInside && (selection == nil || drag != nil)

@@ -161,14 +161,14 @@ final class BasketController {
     private func hangBack(_ entries: [HistoryEntry]) {
         closePanel()
         HistoryLibrary.shared.restore(entries)
-        thrown.removeAll { entries.contains($0) }
+        thrown.removeAll { entry in entries.contains { $0.isSame(as: entry) } }
         onHangBack?(entries.count == 1 ? entries[0] : nil)
         update()
     }
 
     /// Deleted for good elsewhere: ⌘Z can't bring it back.
     func forget(_ entry: HistoryEntry) {
-        thrown.removeAll { $0 == entry }
+        thrown.removeAll { $0.isSame(as: entry) }
     }
 
     // MARK: What's in it

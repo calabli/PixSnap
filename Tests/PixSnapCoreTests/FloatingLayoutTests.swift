@@ -31,6 +31,19 @@ final class FloatingLayoutTests: XCTestCase {
         XCTAssertEqual(inside.bar, CGRect(x: 692, y: 8, width: 300, height: 34))
     }
 
+    func testKeepsItsCornerAndZoomAfterEditing() {
+        let full = CGSize(width: 1000, height: 800)
+        // Floating at half size: still half size when nothing was cropped.
+        let half = CGRect(x: 100, y: 100, width: 500, height: 400)
+        XCTAssertEqual(FloatingLayout.frame(half, resizedFrom: full, to: full), half)
+        // Cropped: half of what's left, from the same top-left corner.
+        XCTAssertEqual(FloatingLayout.frame(half, resizedFrom: full, to: CGSize(width: 400, height: 200)),
+                       CGRect(x: 100, y: 400, width: 200, height: 100))
+        // Too small to handle at that zoom: at its real size.
+        XCTAssertEqual(FloatingLayout.frame(half, resizedFrom: full, to: CGSize(width: 20, height: 20)),
+                       CGRect(x: 100, y: 480, width: 20, height: 20))
+    }
+
     func testZoomSteps() {
         XCTAssertEqual(FloatingLayout.zoom(1, by: 1), 1.25)
         XCTAssertEqual(FloatingLayout.zoom(1, by: -1), 0.75)

@@ -60,9 +60,6 @@ enum TextRecognizer {
             guard let best = observation.topCandidates(1).first else { return nil }
             return (observation.boundingBox, best)
         }
-        // Vision's boxes have a bottom-left origin: higher first, then left to right on a line.
-        return lines.sorted { a, b in
-            abs(a.box.midY - b.box.midY) > min(a.box.height, b.box.height) / 2 ? a.box.midY > b.box.midY : a.box.minX < b.box.minX
-        }
+        return ReadingOrder.sorted(lines, box: \.box)
     }
 }

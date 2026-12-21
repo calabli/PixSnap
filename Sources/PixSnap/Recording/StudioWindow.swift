@@ -191,6 +191,11 @@ final class StudioWindow: NSWindow {
             }
             state.duration = (try? await asset.load(.duration).seconds) ?? 0
             guard !isClosed else { return }
+            guard state.duration > 0 else {
+                NSLog("PixSnap could not read the recording at \(video.path)")
+                exportBar.status = "读不了这段录屏，文件可能损坏或已被移走。"
+                return
+            }
             track.duration = max(state.duration, 0.1)
             select(nil)
             playback.start()

@@ -82,7 +82,10 @@ final class RecordingTimelineTests: XCTestCase {
         let steps = StepGuide.steps(from: timeline)
         XCTAssertEqual(steps.map(\.title), ["点击“隐私与安全性”", "按 ⌘ Command + F", "双击“PixSnap”", "右键点击这里", "这一步"])
         XCTAssertNil(steps[1].x)
-        XCTAssertTrue(StepGuide.markdown(title: "教程", steps: steps).contains("## 3. 双击“PixSnap”"))
+        let markdown = StepGuide.markdown(title: "教程", name: "Guide (1)", steps: steps)
+        XCTAssertTrue(markdown.contains("## 3. 双击“PixSnap”"))
+        XCTAssertEqual(StepGuide.picturePath(step: 3, of: "Guide (1)"), "images/Guide (1)-3.png")
+        XCTAssertTrue(markdown.contains("](images/Guide%20%281%29-3.png)"), "a link with spaces or parentheses would break off")
     }
 }
 

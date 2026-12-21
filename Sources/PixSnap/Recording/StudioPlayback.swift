@@ -25,6 +25,9 @@ final class StudioPlayback {
     /// What's playing: the recording as edited.
     private var playing: AVAsset?
     private var composing: Task<Void, Never>?
+    /// The rebuild that isn't on screen yet: the recording time to go on from, and whether to play
+    /// from there. Whatever interrupts it has to do it over.
+    private var unfinished: (time: Double, plays: Bool)?
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
 
@@ -51,11 +54,13 @@ final class StudioPlayback {
         statusObserver = player.observe(\.timeControlStatus) { [weak self] _, _ in
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.onPlayingChanged?() } }
         }
-        rebuild(at: 0)
-        player.play()
+        rebuild(at: 0, playing: true)
     }
 
-    func pause() { player.pause() }
+    func pause() {
+        player.pause()
+        unfinished?.plays = false
+    }
 
     /// Stops for good.
     func close() {
@@ -68,6 +73,7 @@ final class StudioPlayback {
 
     /// To recording time `t`.
     func seek(to t: Double) {
+        unfinished?.time = t
         player.seek(to: playerTime(for: t), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
@@ -75,21 +81,39 @@ final class StudioPlayback {
 
     /// Plays the recording as edited from recording time `t`.
     func rebuild(at t: Double) {
+        rebuild(at: t, playing: unfinished?.plays ?? (player.rate > 0))
+    }
+
+    private func rebuild(at t: Double, playing plays: Bool) {
         composing?.cancel()
-        let edit = state.edit, duration = state.duration, asset = asset, wasPlaying = player.rate > 0
+        unfinished = (t, plays)
+        let edit = state.edit, duration = state.duration, asset = asset
         composing = Task {
-            guard let edited = try? await StudioMedia.edited(asset, edit: edit, duration: duration), !Task.isCancelled else { return }
+            let edited: AVAsset
+            do {
+                edited = try await StudioMedia.edited(asset, edit: edit, duration: duration)
+            } catch {
+                if !Task.isCancelled { NSLog("PixSnap could not put an edited recording together: \(error)") }
+                return
+            }
+            guard !Task.isCancelled else { return }
             playing = edited
             player.replaceCurrentItem(with: AVPlayerItem(asset: edited))
             await applyKeyNoise()
             await applyFinish()
-            await player.seek(to: playerTime(for: t), toleranceBefore: .zero, toleranceAfter: .zero)
-            if wasPlaying, !Task.isCancelled { player.play() }
+            guard !Task.isCancelled, let goOn = unfinished else { return }
+            await player.seek(to: playerTime(for: goOn.time), toleranceBefore: .zero, toleranceAfter: .zero)
+            guard !Task.isCancelled else { return }
+            // Paused while it was seeking counts too.
+            if unfinished?.plays == true { player.play() }
+            unfinished = nil
         }
     }
 
     /// The finish for the current state, applied to what's playing.
     func refinish() {
+        // The cut on its way still has to get there; it takes on the new finish as it does.
+        if let unfinished { return rebuild(at: unfinished.time, playing: unfinished.plays) }
         composing?.cancel()
         composing = Task { await applyFinish() }
     }

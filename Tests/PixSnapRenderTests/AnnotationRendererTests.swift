@@ -136,4 +136,26 @@ final class AnnotationRendererTests: XCTestCase {
         // Outside the lens, top-left corner: unchanged white.
         XCTAssertEqual(pixel(output, 4, 4).r, 255)
     }
+
+    func testMagnifierDoesNotShowWhatIsUnderAMosaic() throws {
+        // Black stripes 4 pixels wide, far narrower than the mosaic's 18-pixel squares.
+        let context = try XCTUnwrap(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        context.setFillColor(gray: 0, alpha: 1)
+        for x in stride(from: 0, to: 400, by: 8) { context.fill(CGRect(x: x, y: 0, width: 4, height: 200)) }
+        let base = try XCTUnwrap(context.makeImage())
+        let pixelated = try XCTUnwrap(AnnotationRenderer.pixelated(base, scale: 2))
+        let mosaic = Annotation(shape: .mosaic(CGRect(x: 110, y: 10, width: 80, height: 80)), color: .red, lineWidth: 4)
+        let lens = Annotation(shape: .magnifier(CGRect(x: 120, y: 20, width: 60, height: 60)), color: .red, lineWidth: 2)
+        for shapes in [[mosaic, lens], [lens, mosaic]] {
+            var document = AnnotationDocument(canvasSize: CGSize(width: 200, height: 100))
+            shapes.forEach { document.add($0) }
+            let output = try XCTUnwrap(AnnotationRenderer.render(document, base: base, pixelated: pixelated, scale: 2))
+            // This much of the lens is inside one square: a single color, where the stripes would alternate.
+            let reds = (290 ..< 310).map { Int(pixel(output, $0, 100).r) }
+            XCTAssertLessThan(try XCTUnwrap(reds.max()) - (try XCTUnwrap(reds.min())), 10, "\(reds)")
+        }
+    }
 }

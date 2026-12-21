@@ -69,6 +69,7 @@
 | `Beautify.swift` | 美化：内容类型判断、推荐样式、用户方案 |
 | `BigBangText.swift` | 大爆炸分词结果与拼回原文的空格规则 |
 | `Translate.swift` | 识别行合并成段落、译文排布 |
+| `ReadingOrder.swift` | 识别出的文字按行、从左到右排序 |
 | `PixelColor.swift` | 像素坐标与颜色字符串 |
 | `RecordingTimeline.swift` | 录屏时间线、`ZoomPlan`（跟随放大计划）、`StepGuide`（图文教程步骤） |
 | `VideoEdit.swift` | 剪掉 / 加速片段，原始时间 ↔ 成片时间双向换算 |

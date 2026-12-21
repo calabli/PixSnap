@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import AppKit
 import PixSnapCore
 import PixSnapRender
@@ -153,19 +153,11 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
         items = steps.map { Item(step: $0, picture: nil) }
         table.reloadData()
         status.stringValue = "正在取每一步的画面…"
-        let video = video
         Task {
-            let asset = AVURLAsset(url: video)
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
-            generator.requestedTimeToleranceAfter = .zero
-            generator.appliesPreferredTrackTransform = true
+            let generator = Self.frameGenerator(for: video)
             for (index, step) in steps.enumerated() {
-                // Just before the click, so what was clicked shows as it was.
-                let time = CMTime(seconds: max(0, step.t - 0.08), preferredTimescale: 600)
-                guard let (frame, _) = try? await generator.image(at: time) else { continue }
-                let radius = max(24, CGFloat(frame.width) / max(CGFloat(timeline.width), 1) * 30)
-                items[index].picture = GuideRenderer.annotate(frame, number: index + 1, x: step.x, y: step.y, radius: radius) ?? frame
+                guard let picture = await Self.picture(of: step, number: index + 1, from: generator, width: timeline.width) else { continue }
+                items[index].picture = picture
                 if table.selectedRow == index || (table.selectedRow < 0 && index == 0) { showPreview() }
             }
             if table.selectedRow < 0 { table.selectRowIndexes([0], byExtendingSelection: false) }
@@ -177,6 +169,23 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
                 writeMarkdown(in: folder)
             }
         }
+    }
+
+    private static func frameGenerator(for video: URL) -> AVAssetImageGenerator {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+        generator.requestedTimeToleranceAfter = .zero
+        generator.appliesPreferredTrackTransform = true
+        return generator
+    }
+
+    /// The frame just before `step`, so what was clicked shows as it was, with the click marked.
+    /// `width`: the recorded region's, in points.
+    private static func picture(of step: StepGuide.Step, number: Int, from generator: AVAssetImageGenerator, width: Double) async -> CGImage? {
+        let time = CMTime(seconds: max(0, step.t - 0.08), preferredTimescale: 600)
+        guard let (frame, _) = try? await generator.image(at: time) else { return nil }
+        let radius = max(24, CGFloat(frame.width) / max(CGFloat(width), 1) * 30)
+        return GuideRenderer.annotate(frame, number: number, x: step.x, y: step.y, radius: radius) ?? frame
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
@@ -226,7 +235,12 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
         preview.image = NSImage(cgImage: picture, size: CGSize(width: picture.width, height: picture.height))
     }
 
+    /// Takes in a title still being typed. Its field knows only its row, so this has to happen
+    /// before the rows change, and before what's typed is used.
+    private func finishTyping() { makeFirstResponder(nil) }
+
     @objc private func removeStep() {
+        finishTyping()
         let row = table.selectedRow
         guard items.indices.contains(row) else { return }
         items.remove(at: row)
@@ -258,16 +272,11 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     /// Each step with its picture, numbered in the order the steps are now; one whose picture can't
     /// be had is left out.
     private func illustratedSteps() async -> [(step: StepGuide.Step, image: CGImage)] {
-        let asset = AVURLAsset(url: video)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
-        generator.requestedTimeToleranceAfter = .zero
+        let generator = Self.frameGenerator(for: video)
         var result: [(StepGuide.Step, CGImage)] = []
         for item in items {
-            let time = CMTime(seconds: max(0, item.step.t - 0.08), preferredTimescale: 600)
-            guard let (frame, _) = try? await generator.image(at: time) else { continue }
-            let radius = max(24, CGFloat(frame.width) / max(CGFloat(timeline?.width ?? 1), 1) * 30)
-            result.append((item.step, GuideRenderer.annotate(frame, number: result.count + 1, x: item.step.x, y: item.step.y, radius: radius) ?? frame))
+            guard let picture = await Self.picture(of: item.step, number: result.count + 1, from: generator, width: timeline?.width ?? 1) else { continue }
+            result.append((item.step, picture))
         }
         return result
     }
@@ -277,6 +286,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     @objc private func copyLongImage() {
+        finishTyping()
         Task {
             guard let image = await longImage() else {
                 status.stringValue = "没能生成长图"
@@ -289,6 +299,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     @objc private func exportLongImage() {
+        finishTyping()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = "\(fileName).png"
@@ -302,6 +313,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     @objc private func exportMarkdown() {
+        finishTyping()
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -326,7 +338,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
                 return
             }
             do {
-                try png.write(to: url)
+                try png.write(to: url, options: .atomic)
                 status.stringValue = "长图已存到“\(url.deletingLastPathComponent().lastPathComponent)”"
             } catch {
                 status.stringValue = "保存失败：\(error.localizedDescription)"
@@ -336,6 +348,7 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
 
     private func writeMarkdown(in folder: URL) {
         status.stringValue = "正在导出 Markdown…"
+        let title = guideTitle, name = fileName
         Task {
             let steps = await illustratedSteps()
             let images = folder.appendingPathComponent("images", isDirectory: true)
@@ -343,10 +356,11 @@ final class GuideWindow: NSWindow, NSTableViewDataSource, NSTableViewDelegate, N
                 try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
                 for (index, step) in steps.enumerated() {
                     if let png = NSBitmapImageRep(cgImage: step.image).representation(using: .png, properties: [:]) {
-                        try png.write(to: images.appendingPathComponent("\(index + 1).png"))
+                        try png.write(to: folder.appendingPathComponent(StepGuide.picturePath(step: index + 1, of: name)), options: .atomic)
                     }
                 }
-                try StepGuide.markdown(title: guideTitle, steps: steps.map(\.step)).write(to: folder.appendingPathComponent("\(fileName).md"), atomically: true, encoding: .utf8)
+                try StepGuide.markdown(title: title, name: name, steps: steps.map(\.step))
+                    .write(to: folder.appendingPathComponent("\(name).md"), atomically: true, encoding: .utf8)
                 status.stringValue = "Markdown 已存到“\(folder.lastPathComponent)”"
             } catch {
                 status.stringValue = "导出失败：\(error.localizedDescription)"

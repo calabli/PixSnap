@@ -10,6 +10,8 @@ final class RecordingSession {
     /// Called once, with the finished file and its length, or nil if it was cancelled or nothing
     /// was recorded.
     var onFinish: ((URL, Double)?) -> Void = { _ in }
+    /// It couldn't be started or kept: what to tell the user. Called just before `onFinish(nil)`.
+    var onFailure: ((String) -> Void)?
 
     let region: CGRect
     private let screen: NSScreen
@@ -95,7 +97,7 @@ final class RecordingSession {
             guard !isEnding else { return }
             isEnding = true
             close()
-            NSSound.beep()
+            onFailure?("没能开始录屏：\(error.localizedDescription)")
             onFinish(nil)
         }
     }
@@ -132,12 +134,17 @@ final class RecordingSession {
         guard !isEnding else { return }
         guard let recorder else { return cancel() }
         isEnding = true
+        // The clock would write over "正在保存…".
+        timer?.invalidate()
         controls.isFinishing = true
         timeline?.stop()
         Task {
             let duration = await recorder.stop()
             if duration != nil { timeline?.save(besideVideo: recorder.url) }
             close()
+            if duration == nil {
+                onFailure?(recorder.failure.map { "录屏没能保存：\($0.localizedDescription)" } ?? "还没录到画面就停止了，没有可以保存的内容。")
+            }
             onFinish(duration.map { (recorder.url, $0) })
         }
     }

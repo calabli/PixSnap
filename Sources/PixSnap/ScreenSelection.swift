@@ -65,10 +65,12 @@ final class ScreenSelection {
                     showOverlay(for: frozen, windows: windows, isFirst: !shownAny, timing: timing)
                     shownAny = true
                 }
-                if !shownAny, sessionID == session { isActive = false }
+                if !shownAny, sessionID == session { end() }
             } catch {
                 guard !shownAny, sessionID == session else { return }
-                isActive = false
+                // The alert comes forward; the app that was in front doesn't.
+                previousApp = nil
+                end()
                 NSLog("PixSnap capture failed: \(error)")
                 PermissionGuide.showScreenCaptureAlert()
             }

@@ -169,7 +169,7 @@ final class ClotheslineView: NSView {
                 photo.onHover = { [weak self] entry, inside in
                     if inside {
                         self?.hoveredEntry = entry
-                    } else if self?.hoveredEntry == entry {
+                    } else if self?.hoveredEntry?.isSame(as: entry) == true {
                         self?.hoveredEntry = nil
                     }
                 }
@@ -181,32 +181,32 @@ final class ClotheslineView: NSView {
 
     /// Where a photo's picture is on screen, for the preview to grow out of.
     func screenRect(of entry: HistoryEntry) -> CGRect? {
-        guard let photo = photos.first(where: { $0.entry == entry && !$0.isEmpty }), let window else { return nil }
+        guard let photo = photos.first(where: { $0.entry.isSame(as: entry) && !$0.isEmpty }), let window else { return nil }
         return window.convertToScreen(photo.convert(photo.pictureFrame, to: nil))
     }
 
     /// Opens the photo's clip and lets go of it. Returns the loose photo and its frame in window
     /// coordinates, to fall into the basket.
     func pullOff(_ entry: HistoryEntry) -> (layer: CALayer, frame: CGRect)? {
-        guard let photo = photos.first(where: { $0.entry == entry && !$0.isEmpty }) else { return nil }
-        if hoveredEntry == entry { hoveredEntry = nil }
+        guard let photo = photos.first(where: { $0.entry.isSame(as: entry) && !$0.isEmpty }) else { return nil }
+        if hoveredEntry?.isSame(as: entry) == true { hoveredEntry = nil }
         return photo.pullOff()
     }
 
     // MARK: Favorites
 
     func isFavorite(_ entry: HistoryEntry) -> Bool {
-        photos.first { $0.entry == entry }?.isFavorite ?? false
+        photos.first { $0.entry.isSame(as: entry) }?.isFavorite ?? false
     }
 
     /// Swaps the photo's clip, with a little pop.
     func setFavorite(_ isFavorite: Bool, for entry: HistoryEntry) {
-        photos.first { $0.entry == entry && !$0.isEmpty }?.setFavorite(isFavorite, animated: true)
+        photos.first { $0.entry.isSame(as: entry) && !$0.isEmpty }?.setFavorite(isFavorite, animated: true)
     }
 
     /// A favorite was asked to go in the basket: it shakes its head, and a note under it says why.
     func refuseToLetGo(of entry: HistoryEntry) {
-        guard let photo = photos.first(where: { $0.entry == entry && !$0.isEmpty }) else { return }
+        guard let photo = photos.first(where: { $0.entry.isSame(as: entry) && !$0.isEmpty }) else { return }
         photo.shake()
         let frame = photo.convert(photo.pictureFrame, to: self)
         showNote("已收藏，木夹子夹得很牢 · 按 F 取消收藏", below: frame)
@@ -242,7 +242,7 @@ final class ClotheslineView: NSView {
 
     /// Photos fall onto their ropes one after another; with `only`, just that one.
     func playDropAnimation(only entry: HistoryEntry? = nil) {
-        for (index, photo) in photos.enumerated() where entry == nil || photo.entry == entry {
+        for (index, photo) in photos.enumerated() where entry == nil || photo.entry.isSame(as: entry) {
             photo.drop(after: entry == nil ? Double(index) * 0.03 : 0)
         }
     }

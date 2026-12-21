@@ -89,8 +89,25 @@ final class RecordingController {
             }
             show(video, duration: duration, pixelSize: size, near: region, on: screen, historyID: entry?.id)
         }
+        session.onFailure = { [weak self] message in
+            // Quitting doesn't wait for an answer.
+            guard let self, !isQuitting else { return }
+            // Once the session is over, so the alert doesn't hold it open; and not through the main
+            // queue, which would stand still until it's answered.
+            RunLoop.main.perform { MainActor.assumeIsolated { Self.showFailure(message) } }
+        }
         self.session = session
         Task { await session.start() }
+    }
+
+    private static func showFailure(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "这次录屏没有成功"
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "好")
+        NSApp.activate()
+        alert.runModal()
     }
 
     // MARK: Results

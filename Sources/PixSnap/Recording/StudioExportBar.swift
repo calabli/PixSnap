@@ -15,8 +15,12 @@ final class StudioExportBar: NSStackView {
         get { statusLabel.stringValue }
         set { statusLabel.stringValue = newValue }
     }
+    /// There's something to export. While an export is going on, another still has to wait.
     var canExport = false {
-        didSet { exportButton.isEnabled = canExport }
+        didSet { updateExportButton() }
+    }
+    private var isExporting = false {
+        didSet { updateExportButton() }
     }
 
     private let spinner = NSProgressIndicator()
@@ -58,7 +62,7 @@ final class StudioExportBar: NSStackView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func exportStarted() {
-        canExport = false
+        isExporting = true
         spinner.startAnimation(nil)
         status = "正在导出…"
     }
@@ -66,7 +70,11 @@ final class StudioExportBar: NSStackView {
     func exportEnded(_ message: String) {
         status = message
         spinner.stopAnimation(nil)
-        canExport = true
+        isExporting = false
+    }
+
+    private func updateExportButton() {
+        exportButton.isEnabled = canExport && !isExporting
     }
 
     private func selectPreset() {

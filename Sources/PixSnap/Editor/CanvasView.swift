@@ -107,17 +107,24 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         historyDidChange()
     }
 
-    /// Restyles the selected annotation with the current color and stroke width.
-    func applyStyleToSelection() {
-        guard let selectedID, var annotation = history.current.annotation(withID: selectedID) else { return }
-        annotation.color = color
-        annotation.lineWidth = strokeWidth.lineWidth
-        if case .arrow = annotation.shape { annotation.arrowStyle = arrowStyle }
-        if case .text(let string, let frame, _) = annotation.shape {
-            annotation.font = textFont
-            let size = AnnotationRenderer.textSize(string, fontSize: strokeWidth.fontSize, font: textFont)
+    /// Gives the selected annotation the current color; the rest of its look stays.
+    func applyColorToSelection() {
+        restyleSelection { $0.color = color }
+    }
+
+    /// Gives the selected annotation the current stroke width, which for text is its size.
+    func applyWidthToSelection() {
+        restyleSelection { annotation in
+            annotation.lineWidth = strokeWidth.lineWidth
+            guard case .text(let string, let frame, _) = annotation.shape else { return }
+            let size = AnnotationRenderer.textSize(string, fontSize: strokeWidth.fontSize, font: annotation.font)
             annotation.shape = .text(string, frame: CGRect(origin: frame.origin, size: size), fontSize: strokeWidth.fontSize)
         }
+    }
+
+    private func restyleSelection(_ change: (inout Annotation) -> Void) {
+        guard let selectedID, var annotation = history.current.annotation(withID: selectedID) else { return }
+        change(&annotation)
         history.apply { $0.update(annotation) }
         historyDidChange()
     }

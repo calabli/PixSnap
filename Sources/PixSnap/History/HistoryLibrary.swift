@@ -92,7 +92,8 @@ final class HistoryLibrary {
             try database.insert(recorded)
         } catch {
             NSLog("PixSnap could not record a capture in history: \(error)")
-            HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails)
+            // A recording was moved here, and is open in its window: this is the only copy.
+            if !entry.isRecording { HistoryFiles.remove(id: entry.id, originals: originals, thumbnails: thumbnails) }
             return false
         }
         cleanUp()

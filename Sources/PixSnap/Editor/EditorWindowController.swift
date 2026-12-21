@@ -234,7 +234,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     private func setColor(_ color: AnnotationColor) {
         canvas.color = color
         canvas.rememberStyle()
-        canvas.applyStyleToSelection()
+        canvas.applyColorToSelection()
         refreshStyleControls()
         window.makeFirstResponder(canvas)
     }
@@ -253,7 +253,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         guard let width = StrokeWidth(rawValue: widthControl.selectedSegment) else { return }
         canvas.strokeWidth = width
         canvas.rememberStyle()
-        canvas.applyStyleToSelection()
+        canvas.applyWidthToSelection()
         window.makeFirstResponder(canvas)
     }
 
@@ -268,7 +268,6 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             return
         }
         canvas.rememberStyle()
-        canvas.applyStyleToSelection()
         window.makeFirstResponder(canvas)
     }
 

@@ -44,7 +44,8 @@ final class FilmStripWindow: NSPanel, NSCollectionViewDataSource, NSCollectionVi
     private var searchWork: DispatchWorkItem?
     private let thumbnails = NSCache<NSUUID, NSImage>()
     private lazy var preview: PhotoPreviewWindow = {
-        let preview = PhotoPreviewWindow(screenFrame: screenFrame, level: NSWindow.Level(rawValue: level.rawValue + 1))
+        let preview = PhotoPreviewWindow(screenFrame: screenFrame, level: NSWindow.Level(rawValue: level.rawValue + 1),
+                                         hint: PhotoPreviewWindow.filmStripHint)
         preview.onPick = { [weak self] entry in self?.pick(entry) }
         preview.onClose = { [weak self] in self?.preview.dismiss() }
         preview.onDragOut = { [weak self] entry, view, frame, image, event in
@@ -281,7 +282,7 @@ final class FilmStripWindow: NSPanel, NSCollectionViewDataSource, NSCollectionVi
     private func step(by offset: Int) {
         guard let current = preview.entry else { return }
         let frames = items.compactMap { if case let .frame(entry) = $0 { entry } else { nil } }
-        guard let index = frames.firstIndex(of: current), frames.indices.contains(index + offset) else { return }
+        guard let index = frames.firstIndex(where: current.isSame), frames.indices.contains(index + offset) else { return }
         let next = frames[index + offset]
         if let position = items.firstIndex(of: .frame(next)) {
             collection.scrollToItems(at: [IndexPath(item: position, section: 0)], scrollPosition: .centeredHorizontally)
@@ -314,8 +315,8 @@ final class FilmStripWindow: NSPanel, NSCollectionViewDataSource, NSCollectionVi
         case 17 where preview.entry != nil: // T, while previewing; otherwise it's typing
             if let entry = preview.entry { translate(entry) }
         default:
-            // Typing goes to the search box.
-            if let characters = event.characters, !characters.isEmpty, event.modifierFlags.intersection([.command, .control]).isEmpty,
+            // Typing goes to the search box, which is out of sight behind a preview.
+            if preview.entry == nil, let characters = event.characters, !characters.isEmpty, event.modifierFlags.intersection([.command, .control]).isEmpty,
                characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
                 makeFirstResponder(search)
                 search.currentEditor()?.insertText(characters)
@@ -520,7 +521,7 @@ private final class FilmFrameView: FilmView {
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
-        if strip?.hovered == entry { strip?.hovered = nil }
+        if entry?.isSame(as: strip?.hovered) == true { strip?.hovered = nil }
     }
 
     override func resetCursorRects() { addCursorRect(pictureFrame, cursor: .pointingHand) }

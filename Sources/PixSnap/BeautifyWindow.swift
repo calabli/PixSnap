@@ -187,7 +187,8 @@ final class BeautifyWindow: NSPanel {
         let button = NSButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: title)!, target: self, action: action)
         button.imagePosition = .imageLeading
         button.bezelStyle = .rounded
-        actionButtons.append(button)
+        // It can be closed whatever is going on.
+        if title != "关闭" { actionButtons.append(button) }
         return button
     }
 
@@ -393,6 +394,8 @@ final class BeautifyWindow: NSPanel {
         guard styles.indices.contains(index) else { return }
         selected = index
         current = styles[index]
+        // One on its way shows the style from before.
+        renderWork?.cancel()
         showOnControls(styles[index])
         for button in tileButtons {
             button.layer?.borderColor = button.tag == index ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor

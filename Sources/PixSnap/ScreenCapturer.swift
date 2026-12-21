@@ -162,8 +162,8 @@ final class ScreenCapturer {
     /// covers only the window's frame, so its shadow is added afterwards (`WindowBackdrop`).
     /// Returns the image and its pixels per point.
     func captureWindow(_ id: CGWindowID) async throws -> (image: CGImage, scale: CGFloat) {
-        var content = try await contentForCapture()
-        if !content.windows.contains(where: { $0.windowID == id }) { content = try await freshContent() }
+        // Never the cached list: the window may have been resized since, and the size comes from it.
+        let content = try await freshContent()
         guard let window = content.windows.first(where: { $0.windowID == id }) else { throw CocoaError(.fileNoSuchFile) }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()

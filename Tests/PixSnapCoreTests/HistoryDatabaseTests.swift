@@ -48,7 +48,25 @@ final class HistoryDatabaseTests: XCTestCase {
         let cutoff = Date(timeIntervalSince1970: 1_800_000_000 - 60 * 60)
 
         XCTAssertEqual(try database.ids(createdBefore: cutoff), [expired.id])
-        XCTAssertEqual(Set(try database.ids(createdBefore: cutoff, includingFavorites: true)), [expired.id, expiredFavorite.id])
+        XCTAssertEqual(Set(try database.allIDs()), [expired.id, expiredFavorite.id, fresh.id])
+
+        // In the basket it has as long as the basket says, however old it is.
+        try database.setTrashed(Date(timeIntervalSince1970: 1_800_000_000), ids: [expired.id])
+        XCTAssertEqual(try database.ids(createdBefore: cutoff), [])
+        XCTAssertEqual(try database.allIDs().count, 3)
+    }
+
+    func testIsTheSameCaptureInTheBasketOrOnceItsTextIsKnown() throws {
+        let database = try HistoryDatabase(url: databaseURL)
+        let held = entry(minutesAgo: 1), other = entry(minutesAgo: 2)
+        try database.insert(held)
+        try database.setTrashed(Date(timeIntervalSince1970: 1_800_000_100), ids: [held.id])
+        try database.setRecognizedText("你好", id: held.id)
+        let read = try XCTUnwrap(database.basket().first)
+        XCTAssertNotEqual(read, held)
+        XCTAssertTrue(read.isSame(as: held))
+        XCTAssertFalse(read.isSame(as: other))
+        XCTAssertFalse(read.isSame(as: nil))
     }
 
     func testFavoriteAndDelete() throws {

@@ -42,6 +42,8 @@ final class ScrollCaptureSession {
     /// While scrolling by itself: time for the app to draw (and finish any smooth scroll) after each step.
     private static let autoInterval: Duration = .milliseconds(320)
 
+    private static let failuresToReport = 5
+
     init(region: CGRect, on screen: NSScreen) {
         self.screen = screen
         self.region = region.integral
@@ -73,16 +75,25 @@ final class ScrollCaptureSession {
     }
 
     private func run() async {
+        var failures = 0
         while isRunning {
             do {
                 let image = try await ScreenCapturer.shared.captureRegion(region, on: screen)
                 guard isRunning else { return }
                 let stitcher = self.stitcher
                 let outcome = await Task.detached(priority: .userInitiated) { stitcher.add(image) }.value
+                failures = 0
                 show(outcome)
                 if isAutoScrolling { autoStep(after: outcome) }
             } catch {
-                NSLog("PixSnap long screenshot capture failed: \(error)")
+                guard isRunning else { return }
+                failures += 1
+                if failures == 1 { NSLog("PixSnap long screenshot capture failed: \(error)") }
+                // One can fail in passing; a row of them means the display has gone, say.
+                if failures == Self.failuresToReport {
+                    stopAutoScroll(saying: "截不到画面了，可能是显示器断开了。按回车完成已经拼好的部分")
+                    controls.isWarning = true
+                }
             }
             try? await Task.sleep(for: isAutoScrolling ? Self.autoInterval : Self.interval)
         }

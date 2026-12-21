@@ -25,6 +25,10 @@ public struct HistoryEntry: Equatable, Sendable {
 
     public var isRecording: Bool { recordingDuration != nil }
 
+    /// Whether `other` is the same capture. `==` also compares what changes while a view holds on to
+    /// an entry: its text once recognized, being a favorite, being in the basket.
+    public func isSame(as other: HistoryEntry?) -> Bool { id == other?.id }
+
     public init(
         id: UUID = UUID(), createdAt: Date, pixelWidth: Int, pixelHeight: Int, scale: Double,
         sourceAppName: String? = nil, sourceBundleID: String? = nil, isFavorite: Bool = false, ocrText: String? = nil,
@@ -199,14 +203,14 @@ public final class HistoryDatabase {
         try ids("SELECT id FROM captures WHERE trashed_at < ?", [.real(date.timeIntervalSince1970)])
     }
 
-    /// IDs of entries taken before `date`; favorites are left out unless asked for.
-    public func ids(createdBefore date: Date, includingFavorites: Bool = false) throws -> [UUID] {
-        let sql = "SELECT id FROM captures WHERE created_at < ?" + (includingFavorites ? "" : " AND is_favorite = 0")
-        return try ids(sql, [.real(date.timeIntervalSince1970)])
+    /// IDs of entries on the lines taken before `date`, favorites left out. The basket's have their
+    /// own time to go (`ids(trashedBefore:)`), which is what it says on them.
+    public func ids(createdBefore date: Date) throws -> [UUID] {
+        try ids("SELECT id FROM captures WHERE created_at < ? AND is_favorite = 0 AND trashed_at IS NULL", [.real(date.timeIntervalSince1970)])
     }
 
     public func allIDs() throws -> [UUID] {
-        try ids(createdBefore: .distantFuture, includingFavorites: true)
+        try ids("SELECT id FROM captures", [])
     }
 
     public func delete(ids: [UUID]) throws {

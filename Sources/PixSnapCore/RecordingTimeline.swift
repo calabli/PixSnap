@@ -256,13 +256,20 @@ public enum StepGuide {
         return "\(verb)“\(element)”"
     }
 
-    /// The guide as Markdown, each step's picture beside it as `images/<n>.png`.
-    public static func markdown(title: String, steps: [Step]) -> String {
+    /// A step's picture beside the Markdown called `name`. It has the guide's name in it, so
+    /// guides exported into one folder don't take each other's pictures.
+    public static func picturePath(step number: Int, of name: String) -> String { "images/\(name)-\(number).png" }
+
+    /// The guide as Markdown for a file called `name`, each step's picture at its `picturePath`.
+    public static func markdown(title: String, name: String, steps: [Step]) -> String {
+        // Spaces and parentheses would end the link.
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "()"))
         var lines = ["# \(title)", ""]
         for (index, step) in steps.enumerated() {
             lines.append("## \(index + 1). \(step.title)")
             lines.append("")
-            lines.append("![第 \(index + 1) 步](images/\(index + 1).png)")
+            let picture = picturePath(step: index + 1, of: name)
+            lines.append("![第 \(index + 1) 步](\(picture.addingPercentEncoding(withAllowedCharacters: allowed) ?? picture))")
             lines.append("")
         }
         return lines.joined(separator: "\n")

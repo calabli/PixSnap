@@ -55,7 +55,8 @@ final class NotchWindow: NSPanel {
     private var phase = Phase.collapsed
     private var outsideClickMonitor: Any?
     private lazy var preview: PhotoPreviewWindow = {
-        let preview = PhotoPreviewWindow(screenFrame: screenFrame, level: NSWindow.Level(rawValue: level.rawValue + 1))
+        let preview = PhotoPreviewWindow(screenFrame: screenFrame, level: NSWindow.Level(rawValue: level.rawValue + 1),
+                                         hint: PhotoPreviewWindow.clotheslineHint)
         preview.onPick = { [weak self] entry in self?.pick(entry) }
         preview.onClose = { [weak self] in self?.preview.dismiss() }
         preview.onDragOut = { [weak self] entry, view, frame, image, event in self?.dragOut(entry, from: view, frame: frame, image: image, event: event) }
@@ -170,7 +171,7 @@ final class NotchWindow: NSPanel {
     /// Shows the previous or next photo on the lines, in reading order.
     private func stepPreview(by offset: Int) {
         let entries = clothesline.entries
-        guard let current = preview.entry, let index = entries.firstIndex(of: current) else { return }
+        guard let current = preview.entry, let index = entries.firstIndex(where: current.isSame) else { return }
         let next = min(max(index + offset, 0), entries.count - 1)
         guard next != index else { return }
         preview.show(entries[next], from: clothesline.screenRect(of: entries[next]), direction: offset)
@@ -409,7 +410,7 @@ final class NotchWindow: NSPanel {
         let favorite = !HistoryLibrary.shared.isFavorite(entry.id)
         HistoryLibrary.shared.setFavorite(favorite, id: entry.id)
         clothesline.setFavorite(favorite, for: entry)
-        if preview.entry == entry { preview.showFavorite(favorite) }
+        if entry.isSame(as: preview.entry) { preview.showFavorite(favorite) }
     }
 
     /// 截图翻译 on a capture on the line (or in the preview). Its window sits below the lines, so
@@ -424,7 +425,7 @@ final class NotchWindow: NSPanel {
     private func bigBang(_ entry: HistoryEntry) {
         let image = entry.isRecording ? HistoryLibrary.shared.image(for: entry, pixelSize: 1600) : HistoryLibrary.shared.loadCapture(entry)?.image
         guard let image, let screen = NSScreen.screens.first(where: { $0.frame == screenFrame }) ?? NSScreen.main,
-              let from = (preview.entry == entry ? preview.pictureScreenFrame : nil) ?? clothesline.screenRect(of: entry) else { return }
+              let from = (entry.isSame(as: preview.entry) ? preview.pictureScreenFrame : nil) ?? clothesline.screenRect(of: entry) else { return }
         BigBangWindow.show(image: image, imageFrame: from, on: screen)
     }
 
@@ -456,7 +457,7 @@ final class NotchWindow: NSPanel {
         guard DeletionAlert.confirm(favorite ? "永久删除这张收藏的截图？" : "永久删除这张截图？", level: NSWindow.Level(rawValue: level.rawValue + 2)) else { return }
 
         let taken: (layer: CALayer, frame: CGRect)?
-        if preview.entry == entry, let picture = preview.takePicture() {
+        if entry.isSame(as: preview.entry), let picture = preview.takePicture() {
             _ = clothesline.pullOff(entry)
             taken = picture
         } else {

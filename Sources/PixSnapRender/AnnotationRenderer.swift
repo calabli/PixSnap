@@ -37,7 +37,13 @@ public enum AnnotationRenderer {
         hiding hiddenID: Annotation.ID? = nil
     ) {
         drawImage(base, in: document.canvasRect, context: context)
-        let effects = Effects(base: base, pixelated: pixelated, blurred: blurred, canvas: document.canvasRect)
+        let covered = document.annotations.filter { annotation in
+            switch annotation.shape {
+            case .mosaic, .blur: annotation.id != hiddenID
+            default: false
+            }
+        }
+        let effects = Effects(base: base, pixelated: pixelated, blurred: blurred, covered: covered, canvas: document.canvasRect)
         for annotation in document.annotations where annotation.id != hiddenID {
             draw(annotation, effects: effects, in: context)
         }
@@ -48,6 +54,8 @@ public enum AnnotationRenderer {
         let base: CGImage
         let pixelated: CGImage?
         let blurred: CGImage?
+        /// The mosaics and blurs, which a lens has to show too.
+        let covered: [Annotation]
         let canvas: CGRect
         /// Screenshot pixels per canvas point, for the ruler's reading.
         var scale: CGFloat { canvas.width > 0 ? CGFloat(base.width) / canvas.width : 1 }
@@ -239,6 +247,8 @@ public enum AnnotationRenderer {
         context.scaleBy(x: zoom, y: zoom)
         context.translateBy(x: -circle.midX, y: -circle.midY)
         drawImage(effects.base, in: effects.canvas, context: context)
+        // What's been covered stays covered under the lens, whichever was put there first.
+        for annotation in effects.covered { draw(annotation, effects: effects, in: context) }
         context.restoreGState()
 
         context.setStrokeColor(color)
